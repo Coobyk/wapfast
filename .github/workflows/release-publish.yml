@@ -2,8 +2,8 @@ name: Release
 
 # Windows-only release pipeline: the Rust native core (wapfast_core.dll),
 # the WinUI 3 shell published self-contained, a per-user Windows Installer
-# package, the Inno Setup companion for first installs, and the updater's
-# signed checksums. fastframe-update picks the assets by name:
+# package, the WinUI-style setup companion for first installs, and the
+# updater's signed checksums. fastframe-update picks the assets by name:
 #
 #   wapfast-v<version>-<target>.msi          preferred update download
 #   wapfast-v<version>-<target>-setup.exe    fallback update download
@@ -71,11 +71,9 @@ jobs:
           - target: x86_64-pc-windows-msvc
             rid: win-x64
             wix-arch: x64
-            inno-arch: x86_64
           - target: aarch64-pc-windows-msvc
             rid: win-arm64
             wix-arch: arm64
-            inno-arch: aarch64
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -136,20 +134,42 @@ jobs:
             -d "SourceDir=$(pwd -W)/dist/input-${{ matrix.target }}" \
             -pdbtype none \
             -o "dist/wapfast-v${version}-${{ matrix.target }}.msi"
-      - name: Install Inno Setup
+      - name: Build the setup tools
+        run: |
+          export WAPFAST_SETUP_VERSION="${GITHUB_REF_NAME#v}"
+          cargo build --release --locked --target x86_64-pc-windows-msvc --bin wapfast-packer --manifest-path packaging/windows/installer/Cargo.toml
+          cargo build --release --locked --target ${{ matrix.target }} --bin wapfast-setup --manifest-path packaging/windows/installer/Cargo.toml
+      - name: Write the setup bundle manifest
         shell: pwsh
-        run: choco install innosetup --no-progress -y
+        run: |
+          $version = "$env:GITHUB_REF_NAME".TrimStart("v")
+          $manifest = [ordered]@{
+            app_name         = 'WapFast'
+            version          = $version
+            install_dir_name = 'WapFast'
+            entry_exe        = 'wapfast.exe'
+            shortcut_name    = 'WapFast'
+            # The installer identity must stay the historical Inno AppId:
+            # Windows, the MSI takeover, and old installs use it to recognize
+            # the same application and its installation folder.
+            uninstall_key    = '{F2512314-384A-4002-9933-AB840FD01639}_is1'
+          }
+          $manifestPath = Join-Path $PWD "dist\setup-manifest-${{ matrix.target }}.json"
+          [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4))
       - name: Build the setup program
         shell: pwsh
         run: |
           $version = "$env:GITHUB_REF_NAME".TrimStart("v")
-          $numeric = $version -replace '-.*$', ''
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
-            "/DVersion=$version" "/DNumericVersion=$numeric" "/DArch=${{ matrix.inno-arch }}" `
-            "/DPublishDir=$PWD\dist\input-${{ matrix.target }}" `
-            "/DOutputDir=$PWD\dist" `
-            packaging\windows\wapfast.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+          $packerExe = "packaging/windows/installer/target/x86_64-pc-windows-msvc/release/wapfast-packer.exe"
+          $setupStubExe = "packaging/windows/installer/target/${{ matrix.target }}/release/wapfast-setup.exe"
+          $out = "dist/wapfast-v$version-${{ matrix.target }}-setup.exe"
+          & $packerExe `
+            --stub $setupStubExe `
+            --source "dist/input-${{ matrix.target }}" `
+            --out $out `
+            --manifest "dist/setup-manifest-${{ matrix.target }}.json"
+          if ($LASTEXITCODE -ne 0) { throw "wapfast-packer failed with $LASTEXITCODE" }
+          if (-not (Test-Path $out)) { throw "setup output missing: $out" }
       - name: Check the updater's asset names
         shell: bash
         run: |

@@ -5,13 +5,14 @@
     libraries, the Windows App SDK runtime, assets and locale resources) to
     %LOCALAPPDATA%\Programs\WapFast, per user, so no UAC prompt. A Start menu
     shortcut opens it; a desktop shortcut is kept when one exists, as the
-    Inno Setup installer offered it.
+    setup program offered it.
   - wapfast-installer.txt tells WapFast's updater that this copy came from an
     installer, so an update downloads and runs the next package with
     INSTALLFOLDER set to the folder WapFast runs from.
-  - Takes over a copy installed by the Inno Setup installer: it installs into
-    that folder, then removes Inno's uninstaller and its Settings > Apps
-    entry. Chats, settings and the login live elsewhere and stay.
+  - Takes over a copy installed by the setup program, whether the historical
+    Inno Setup one or the Fluent one: it installs into that folder, then
+    removes the setup uninstaller and its Settings > Apps entry. Chats,
+    settings and the login live elsewhere and stay.
   - Refuses to install or uninstall while WapFast runs, so it never leaves
     half a program behind.
 
@@ -52,7 +53,7 @@
     <Property Id="ARPNOREPAIR" Value="1" />
     <!--
       Replace every file, whatever its version and dates. Windows Installer
-      keeps a file it judges newer or modified, as an Inno Setup install can
+      keeps a file it judges newer or modified, as a setup-program install can
       leave them: without this, taking over that install could keep the old
       program.
     -->
@@ -63,7 +64,7 @@
       <RegistrySearch Id="PreviousFolder" Root="HKCU" Key="Software\WapFast"
         Name="InstallFolder" Type="directory" />
     </Property>
-    <!-- A copy installed by the Inno Setup installer (its AppId). -->
+    <!-- A copy installed by a setup program (the historical Inno AppId, kept for compatibility). -->
     <Property Id="INNOFOLDER">
       <RegistrySearch Id="InnoAppPath" Root="HKCU"
         Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{F2512314-384A-4002-9933-AB840FD01639}_is1"
@@ -98,13 +99,15 @@
         <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
       </Component>
       <!--
-        Taking over an Inno Setup install: its uninstaller and Settings > Apps
+        Taking over a setup-program install: its uninstaller and Settings > Apps
         entry go, and never run, because they would delete these files. The
         fastsapp.exe copy Inno kept for updaters up to 0.16.5 goes too: those
         updaters only run the setup program, and WapFast deletes the copy itself.
       -->
       <Component Id="InnoTakeover" Guid="{3C068BE2-C306-4ECD-BE60-510E137D8AB2}" Condition="INNOFOLDER">
         <RemoveFile Id="InnoUninstaller" Name="unins000.*" On="install" />
+        <RemoveFile Id="FluentUninstaller" Name="Uninstall.exe" On="install" />
+        <RemoveFile Id="FluentUninstallMetadata" Name="uninstall-meta.json" On="install" />
         <RemoveFile Id="LegacyExe" Name="fastsapp.exe" On="install" />
         <RemoveRegistryKey Root="HKCU" Action="removeOnInstall"
           Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{F2512314-384A-4002-9933-AB840FD01639}_is1" />

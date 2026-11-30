@@ -1,12 +1,12 @@
 # Installs, updates and removes WapFast's Windows packages on a CI runner,
-# with stand-in program files: the Inno Setup installer, the MSI
-# taking it over (as the updater runs it, and by hand), an MSI update, and
+# with stand-in program files: the Inno Setup and Fluent installers, the MSI
+# taking each over (as the updater runs it, and by hand), an MSI update, and
 # uninstalling with WapFast running and then without.
 #
 #   pwsh packaging/windows/test-installer.ps1
 #
-# Needs Inno Setup 6, WiX 5 with WixToolset.Util.wixext, and Ruby. Run from
-# the repository root. Changes the current user's WapFast install.
+# Needs Inno Setup 6, WiX 5 with WixToolset.Util.wixext, Ruby, and Rust. Run
+# from the repository root. Changes the current user's WapFast install.
 
 $ErrorActionPreference = "Stop"
 $root = Join-Path $env:RUNNER_TEMP "wapfast-installer-test"
@@ -45,6 +45,28 @@ function Inno($version, $arguments) {
   $setup = Join-Path $root "wapfast-v$version-x86_64-pc-windows-msvc-setup.exe"
   $process = Start-Process $setup -ArgumentList $arguments -Wait -PassThru
   Check ($process.ExitCode -eq 0) "Inno Setup $version installs"
+}
+
+function Fluent($version, $arguments) {
+  cargo build --release --locked --manifest-path packaging\windows\installer\Cargo.toml
+  if ($LASTEXITCODE -ne 0) { throw "installer crate build failed" }
+  $installerBin = "packaging/windows/installer/target/release"
+  $publish = Payload "fluent-$version"
+  $manifest = [ordered]@{
+    app_name = "WapFast"
+    version = $version
+    install_dir_name = "WapFast"
+    entry_exe = "wapfast.exe"
+    shortcut_name = "WapFast"
+    uninstall_key = "{F2512314-384A-4002-9933-AB840FD01639}_is1"
+  }
+  $manifestPath = Join-Path $root "fluent-manifest.json"
+  [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4))
+  $setup = Join-Path $root "wapfast-fluent-v$version-setup.exe"
+  & "$installerBin/wapfast-packer.exe" --stub "$installerBin/wapfast-setup.exe" --source $publish --out $setup --manifest $manifestPath
+  if ($LASTEXITCODE -ne 0) { throw "wapfast-packer failed" }
+  $process = Start-Process $setup -ArgumentList $arguments -Wait -PassThru
+  Check ($process.ExitCode -eq 0) "the Fluent setup $version installs"
 }
 
 function Msi($version, $arch = "x64") {
@@ -142,6 +164,25 @@ $code = Msiexec "/x `"$v1`" /qn /norestart"
 Check ($code -in 0, 3010) "and uninstalls ($code)"
 Check (-not (Test-Path $custom)) "leaving no folder behind"
 
-# 7. The Windows on ARM package builds.
+# 7. The Fluent installer in a folder of its own, taken over by an MSI run by hand.
+$fluentCustom = Join-Path $env:LOCALAPPDATA "WapFast Fluent Elsewhere"
+Fluent "0.22.0" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS `"/DIR=$fluentCustom`""
+Check (Test-Path (Join-Path $fluentCustom "Uninstall.exe")) "the Fluent setup installs its uninstaller"
+Check (Test-Path (Join-Path $fluentCustom "uninstall-meta.json")) "the Fluent setup writes uninstaller metadata"
+Check (Test-Path $innoKey) "the Fluent setup registers the shared Settings > Apps identity"
+Check ((Get-ItemProperty $innoKey).'Inno Setup: App Path' -eq $fluentCustom) "the Fluent setup records its install folder for the MSI"
+$code = Msiexec "/i `"$v1`" /qn /norestart"
+Check ($code -in 0, 3010) "a hand-run MSI takes over the Fluent install ($code)"
+Check ((Program $fluentCustom) -eq "wapfast.exe msi-0.18.1-x64") "it installs into the setup program's folder"
+Check (-not (Test-Path (Join-Path $fluentCustom "Uninstall.exe"))) "the setup uninstaller is gone"
+Check (-not (Test-Path (Join-Path $fluentCustom "uninstall-meta.json"))) "the uninstaller metadata is gone"
+Check (-not (Test-Path $innoKey)) "the setup program's Settings > Apps entry is gone"
+Check ((Entries) -eq 1) "Settings > Apps lists WapFast once after the takeover"
+Check (-not (Test-Path $desktop)) "no desktop shortcut appears that the setup did not make"
+$code = Msiexec "/x `"$v1`" /qn /norestart"
+Check ($code -in 0, 3010) "and uninstalls ($code)"
+Check (-not (Test-Path $fluentCustom)) "leaving no folder behind"
+
+# 8. The Windows on ARM package builds.
 Msi "0.18.1" "arm64" | Out-Null
 Check $true "the arm64 MSI builds"
