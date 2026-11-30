@@ -1,0 +1,143 @@
+//! C ABI for native host shells such as the WinUI 3 frontend.
+//!
+//! Every returned string is UTF-8 JSON allocated by Rust and owned by the
+//! caller until exactly one `zf_free_string` call.
+
+use std::ffi::{CStr, CString, c_char};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Mutex;
+
+use serde_json::Value;
+
+use crate::runtime::{FfiWake, InitConfigDto, Runtime};
+
+pub struct ZfHandle {
+    runtime: Mutex<Runtime>,
+}
+
+fn c_string(input: *const c_char) -> Option<String> {
+    if input.is_null() { return None; }
+    unsafe { CStr::from_ptr(input) }.to_str().ok().map(str::to_owned)
+}
+
+fn json_string(value: impl serde::Serialize) -> *mut c_char {
+    let text = serde_json::to_string(&value).unwrap_or_else(|_| "null".into());
+    CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+fn handle<'a>(ptr: *mut ZfHandle) -> Option<&'a ZfHandle> {
+    unsafe { ptr.as_ref() }
+}
+
+fn run_json(ptr: *mut ZfHandle, f: impl FnOnce(&mut Runtime) -> Value) -> *mut c_char {
+    let Some(handle) = handle(ptr) else { return json_string(serde_json::json!({"ok":false,"error":"invalid handle"})); };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let mut runtime = handle.runtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut runtime)
+    }));
+    json_string(result.unwrap_or_else(|_| serde_json::json!({"ok":false,"error":"panic"})))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_init(config_json: *const c_char, wake_cb: Option<extern "C" fn(usize)>, user_data: usize) -> *mut ZfHandle {
+    let config = c_string(config_json).and_then(|text| serde_json::from_str::<InitConfigDto>(&text).ok()).unwrap_or_default();
+    let wake = FfiWake::new(move || {
+        if let Some(callback) = wake_cb { callback(user_data); }
+    });
+    match catch_unwind(AssertUnwindSafe(|| Runtime::new(&config, wake))) {
+        Ok(runtime) => Box::into_raw(Box::new(ZfHandle { runtime: Mutex::new(runtime) })),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_shutdown(handle: *mut ZfHandle) {
+    if handle.is_null() { return; }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let handle = unsafe { Box::from_raw(handle) };
+        if let Ok(mut runtime) = handle.runtime.lock() { runtime.shutdown(); }
+    }));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_get_state_snapshot(handle: *mut ZfHandle) -> *mut c_char {
+    run_json(handle, |runtime| serde_json::json!(runtime.snapshot()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_dispatch(handle: *mut ZfHandle, command_json: *const c_char) -> *mut c_char {
+    let text = c_string(command_json).unwrap_or_default();
+    let command = serde_json::from_str::<Value>(&text).unwrap_or_else(|_| serde_json::json!({"type": text}));
+    let kind = command.get("type").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let account = command.get("account_id").and_then(Value::as_str).map(str::to_owned);
+    let payload = command.get("payload").cloned().unwrap_or_else(|| serde_json::json!({}));
+    run_json(handle, |runtime| runtime.dispatch(&kind, account.as_deref(), &payload))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_poll_events(handle: *mut ZfHandle) -> *mut c_char {
+    run_json(handle, |runtime| serde_json::json!(runtime.poll_events()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_get_video_frame(handle: *mut ZfHandle, kind: i32, participant_id: *const c_char, out_width: *mut i32, out_height: *mut i32, out_buffer: *mut u8, buffer_len: i32) -> i32 {
+    if handle.is_null() || out_width.is_null() || out_height.is_null() { return 0; }
+    unsafe { *out_width = 0; *out_height = 0; }
+    let participant = c_string(participant_id);
+    let frame = catch_unwind(AssertUnwindSafe(|| {
+        let runtime = unsafe { &*handle }.runtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        runtime.video_frame(kind, participant.as_deref())
+    })).ok().flatten();
+    let Some(frame) = frame else { return 0; };
+    let width = frame.width as i32; let height = frame.height as i32;
+    unsafe { *out_width = width; *out_height = height; }
+    let needed = frame.pixels.len() as i32;
+    if out_buffer.is_null() || buffer_len < needed { return -1; }
+    unsafe { std::ptr::copy_nonoverlapping(frame.pixels.as_ptr(), out_buffer, frame.pixels.len()); }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_encode_qr(payload: *const c_char) -> *mut c_char {
+    let Some(payload) = c_string(payload) else { return json_string(serde_json::json!({"size":0,"modules":[]})); };
+    let result = crate::qr::Qr::encode(&payload).map(|qr| serde_json::json!({"size":qr.width(),"modules":qr.modules()}));
+    json_string(result.unwrap_or_else(|| serde_json::json!({"size":0,"modules":[]})))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() { unsafe { drop(CString::from_raw(ptr)); } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(text: &str) -> CString { CString::new(text).unwrap() }
+    fn take(ptr: *mut c_char) -> Value {
+        assert!(!ptr.is_null());
+        let text = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned();
+        zf_free_string(ptr);
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn qr_matrix_is_square_json() {
+        let payload = raw("2@pairing,abcdef,1234");
+        let json = take(zf_encode_qr(payload.as_ptr()));
+        let size = json["size"].as_u64().unwrap() as usize;
+        assert!(size >= 21);
+        assert_eq!(json["modules"].as_array().unwrap().len(), size * size);
+    }
+
+    #[test]
+    fn null_handles_are_rejected_without_panicking() {
+        zf_shutdown(std::ptr::null_mut());
+        let response = take(zf_dispatch(std::ptr::null_mut(), raw(r#"{"type":"load_initial"}"#).as_ptr()));
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"], "invalid handle");
+        let mut width = 1;
+        let mut height = 1;
+        assert_eq!(zf_get_video_frame(std::ptr::null_mut(), 0, std::ptr::null(), &mut width, &mut height, std::ptr::null_mut(), 0), 0);
+    }
+}

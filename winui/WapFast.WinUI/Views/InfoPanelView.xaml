@@ -1,0 +1,773 @@
+<UserControl
+    x:Class="WapFast.WinUI.Views.InfoPanelView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WapFast.WinUI.Controls">
+
+    <UserControl.Resources>
+        <Style x:Key="InfoRowListItemStyle" TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Detail-pane header: Fluent title at left, close affordance at right. -->
+        <Grid Margin="16,14,8,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                x:Name="HeaderText"
+                VerticalAlignment="Center"
+                Style="{ThemeResource SubtitleTextBlockStyle}"
+                Text="Contact info" />
+            <Button
+                Grid.Column="1"
+                Style="{ThemeResource ZapIconButtonStyle}"
+                AutomationProperties.Name="Close"
+                ToolTipService.ToolTip="Close"
+                Click="Close_Click">
+                <FontIcon Glyph="&#xE711;" FontSize="13" />
+            </Button>
+        </Grid>
+
+        <ScrollViewer
+            Grid.Row="1"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="16,4,16,20" Spacing="8">
+
+                <!-- Profile hero -->
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <StackPanel Spacing="16">
+                        <StackPanel HorizontalAlignment="Stretch" Spacing="10">
+                            <controls:AvatarControl
+                                x:Name="ProfileAvatar"
+                                Size="84"
+                                HorizontalAlignment="Center" />
+
+                            <StackPanel HorizontalAlignment="Stretch" Spacing="2">
+                                <Grid HorizontalAlignment="Stretch">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        x:Name="DisplayNameText"
+                                        Grid.Column="1"
+                                        MaxWidth="240"
+                                        HorizontalAlignment="Right"
+                                        Style="{ThemeResource SubtitleTextBlockStyle}"
+                                        TextAlignment="Center"
+                                        TextWrapping="Wrap"
+                                        VerticalAlignment="Center" />
+                                    <Button
+                                        x:Name="EditNameButton"
+                                        Grid.Column="2"
+                                        Width="28"
+                                        Height="28"
+                                        Margin="2,0,0,0"
+                                        Style="{ThemeResource ZapIconButtonStyle}"
+                                        AutomationProperties.Name="Edit name"
+                                        ToolTipService.ToolTip="Edit name"
+                                        VerticalAlignment="Center"
+                                        Click="EditName_Click">
+                                        <FontIcon Glyph="&#xE70F;" FontSize="13" />
+                                    </Button>
+                                </Grid>
+                                <TextBox
+                                    x:Name="NameEditBox"
+                                    MaxWidth="260"
+                                    HorizontalAlignment="Center"
+                                    Visibility="Collapsed" />
+                                <StackPanel
+                                    x:Name="NameEditActions"
+                                    Margin="0,6,0,0"
+                                    Orientation="Horizontal"
+                                    HorizontalAlignment="Center"
+                                    Spacing="8"
+                                    Visibility="Collapsed">
+                                    <Button
+                                        Content="Save"
+                                        Style="{ThemeResource AccentButtonStyle}"
+                                        Click="SaveName_Click" />
+                                    <Button Content="Cancel" Click="CancelName_Click" />
+                                </StackPanel>
+                                <TextBlock
+                                    x:Name="ProfileSubtitleText"
+                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextAlignment="Center" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Grid HorizontalAlignment="Stretch" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button
+                                Padding="6,8"
+                                CornerRadius="8"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                Click="VoiceCall_Click">
+                                <StackPanel Spacing="4">
+                                    <FontIcon
+                                        Glyph="&#xE717;"
+                                        FontSize="18"
+                                        Foreground="{ThemeResource ZapAccentBrush}"
+                                        HorizontalAlignment="Center" />
+                                    <TextBlock
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        HorizontalAlignment="Center"
+                                        Text="Voice" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                Grid.Column="1"
+                                Padding="6,8"
+                                CornerRadius="8"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                Click="VideoCall_Click">
+                                <StackPanel Spacing="4">
+                                    <FontIcon
+                                        Glyph="&#xE714;"
+                                        FontSize="18"
+                                        Foreground="{ThemeResource ZapAccentBrush}"
+                                        HorizontalAlignment="Center" />
+                                    <TextBlock
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        HorizontalAlignment="Center"
+                                        Text="Video" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                Grid.Column="2"
+                                Padding="6,8"
+                                CornerRadius="8"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                Click="FavoriteChat_Click">
+                                <StackPanel Spacing="4">
+                                    <FontIcon
+                                        Glyph="&#xE734;"
+                                        FontSize="18"
+                                        Foreground="{ThemeResource ZapAccentBrush}"
+                                        HorizontalAlignment="Center" />
+                                    <TextBlock
+                                        x:Name="FavoriteButtonText"
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        HorizontalAlignment="Center"
+                                        Text="Favorite" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- About / group description -->
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                x:Name="AboutTitleText"
+                                Style="{ThemeResource BodyTextBlockStyle}"
+                                FontWeight="SemiBold"
+                                VerticalAlignment="Center"
+                                Text="About" />
+                            <Button
+                                x:Name="EditDescriptionButton"
+                                Grid.Column="1"
+                                Width="28"
+                                Height="28"
+                                Style="{ThemeResource ZapIconButtonStyle}"
+                                AutomationProperties.Name="Edit description"
+                                ToolTipService.ToolTip="Edit description"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed"
+                                Click="EditDescription_Click">
+                                <FontIcon Glyph="&#xE70F;" FontSize="13" />
+                            </Button>
+                        </Grid>
+
+                        <Grid
+                            x:Name="DescriptionReadPanel"
+                            Grid.Row="1"
+                            Margin="0,8,0,0">
+                            <TextBlock
+                                x:Name="AboutText"
+                                Style="{ThemeResource BodyTextBlockStyle}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                x:Name="AboutEmptyText"
+                                Style="{ThemeResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Add a description"
+                                TextWrapping="Wrap"
+                                Visibility="Collapsed" />
+                        </Grid>
+
+                        <StackPanel
+                            x:Name="DescriptionEditPanel"
+                            Grid.Row="1"
+                            Margin="0,8,0,0"
+                            Spacing="8"
+                            Visibility="Collapsed">
+                            <TextBox
+                                x:Name="DescriptionEditBox"
+                                MinHeight="72"
+                                AcceptsReturn="True"
+                                PlaceholderText="Add a description"
+                                TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    x:Name="SaveDescriptionButton"
+                                    Content="Save description"
+                                    Style="{ThemeResource AccentButtonStyle}"
+                                    Click="SaveDescription_Click" />
+                                <Button
+                                    x:Name="CancelDescriptionButton"
+                                    Content="Cancel"
+                                    Click="CancelDescription_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Shared content -->
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <StackPanel Spacing="12">
+                        <TextBlock
+                            Style="{ThemeResource BodyTextBlockStyle}"
+                            FontWeight="SemiBold"
+                            Text="Media, docs and links" />
+                        <SelectorBar
+                            x:Name="SharedTabBar"
+                            HorizontalAlignment="Left"
+                            SelectionChanged="SharedTabBar_SelectionChanged">
+                            <SelectorBarItem x:Name="MediaTabItem" Text="Media" Tag="media" />
+                            <SelectorBarItem x:Name="DocsTabItem" Text="Docs" Tag="docs" />
+                            <SelectorBarItem x:Name="LinksTabItem" Text="Links" Tag="links" />
+                        </SelectorBar>
+
+                        <Grid x:Name="MediaPanel" MinHeight="118">
+                            <GridView
+                                x:Name="MediaGrid"
+                                MaxHeight="300"
+                                IsItemClickEnabled="True"
+                                SelectionMode="None"
+                                ItemClick="MediaGrid_ItemClick">
+                                <GridView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border
+                                            Width="92"
+                                            Height="92"
+                                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                            CornerRadius="8">
+                                            <Grid>
+                                                <FontIcon
+                                                    Glyph="{Binding KindGlyph}"
+                                                    FontSize="24"
+                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </GridView.ItemTemplate>
+                            </GridView>
+                            <TextBlock
+                                x:Name="MediaEmptyText"
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Text="No shared media"
+                                Visibility="Collapsed" />
+                        </Grid>
+
+                        <Grid x:Name="DocsPanel" MaxHeight="260" Visibility="Collapsed">
+                            <ListView
+                                x:Name="DocsList"
+                                IsItemClickEnabled="True"
+                                ItemContainerStyle="{StaticResource InfoRowListItemStyle}"
+                                SelectionMode="None"
+                                ItemClick="DocsList_ItemClick">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border
+                                                Width="34"
+                                                Height="34"
+                                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                                CornerRadius="17"
+                                                VerticalAlignment="Center">
+                                                <FontIcon
+                                                    Glyph="&#xE8A5;"
+                                                    FontSize="16"
+                                                    Foreground="{ThemeResource ZapAccentBrush}"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock
+                                                    Style="{ThemeResource BodyTextBlockStyle}"
+                                                    Text="{Binding FileName}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Margin="0,1,0,0"
+                                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{Binding DetailText}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <FontIcon
+                                                Grid.Column="2"
+                                                Glyph="&#xE896;"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                VerticalAlignment="Center" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <TextBlock
+                                x:Name="DocsEmptyText"
+                                Margin="0,24"
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Text="No shared documents"
+                                Visibility="Collapsed" />
+                        </Grid>
+
+                        <Grid x:Name="LinksPanel" MaxHeight="260" Visibility="Collapsed">
+                            <ListView
+                                x:Name="LinksList"
+                                IsItemClickEnabled="True"
+                                ItemContainerStyle="{StaticResource InfoRowListItemStyle}"
+                                SelectionMode="None"
+                                ItemClick="LinksList_ItemClick">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border
+                                                Width="34"
+                                                Height="34"
+                                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                                CornerRadius="17"
+                                                VerticalAlignment="Center">
+                                                <FontIcon
+                                                    Glyph="&#xE71B;"
+                                                    FontSize="15"
+                                                    Foreground="{ThemeResource ZapAccentBrush}"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock
+                                                    Style="{ThemeResource BodyTextBlockStyle}"
+                                                    Text="{Binding Title}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Margin="0,1,0,0"
+                                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{Binding Url}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <TextBlock
+                                x:Name="LinksEmptyText"
+                                Margin="0,24"
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Text="No shared links"
+                                Visibility="Collapsed" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Participants -->
+                <Border
+                    x:Name="ParticipantsCard"
+                    Style="{ThemeResource ZapSettingsCardStyle}"
+                    Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <TextBlock
+                            x:Name="ParticipantsHeaderText"
+                            Style="{ThemeResource BodyTextBlockStyle}"
+                            FontWeight="SemiBold"
+                            Text="Participants" />
+                        <ItemsControl x:Name="ParticipantsList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,3" ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <controls:AvatarControl
+                                            Size="36"
+                                            DisplayName="{Binding Name}"
+                                            AvatarPath="{Binding AvatarPath}"
+                                            VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock
+                                                Style="{ThemeResource BodyTextBlockStyle}"
+                                                Text="{Binding Name}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{Binding Phone}"
+                                                TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <Border
+                                            Grid.Column="2"
+                                            Padding="7,2"
+                                            Background="{ThemeResource ZapAccentSubtleBrush}"
+                                            CornerRadius="10"
+                                            VerticalAlignment="Center"
+                                            Visibility="{Binding AdminVisibility}">
+                                            <TextBlock
+                                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                                FontSize="10"
+                                                Foreground="{ThemeResource ZapAccentBrush}"
+                                                Text="{Binding AdminText}" />
+                                        </Border>
+                                        <Button
+                                            Grid.Column="3"
+                                            Style="{ThemeResource ZapIconButtonStyle}"
+                                            AutomationProperties.Name="Participant actions"
+                                            ToolTipService.ToolTip="Participant actions"
+                                            Tag="{Binding}"
+                                            Click="ParticipantActions_Click"
+                                            Visibility="{Binding ManageVisibility}">
+                                            <FontIcon Glyph="&#xE712;" FontSize="15" />
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock
+                    Margin="0,8,0,0"
+                    Style="{ThemeResource BodyTextBlockStyle}"
+                    FontWeight="SemiBold"
+                    Text="Chat settings" />
+
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{ThemeResource BodyTextBlockStyle}" Text="Mute notifications" />
+                            <TextBlock
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Silence new-message alerts for this chat."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="MuteSwitch"
+                            Grid.Column="1"
+                            OnContent=""
+                            OffContent=""
+                            VerticalAlignment="Center"
+                            Toggled="MuteSwitch_Toggled" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{ThemeResource BodyTextBlockStyle}" Text="Disappearing messages" />
+                            <TextBlock
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="New messages disappear after the selected time."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ComboBox
+                            x:Name="DisappearingBox"
+                            Grid.Column="1"
+                            Width="140"
+                            VerticalAlignment="Center"
+                            SelectionChanged="DisappearingBox_SelectionChanged">
+                            <ComboBoxItem Content="Off" Tag="0" />
+                            <ComboBoxItem Content="24 hours" Tag="86400" />
+                            <ComboBoxItem Content="7 days" Tag="604800" />
+                            <ComboBoxItem Content="90 days" Tag="7776000" />
+                        </ComboBox>
+                    </Grid>
+                </Border>
+
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{ThemeResource BodyTextBlockStyle}" Text="Labels" />
+                            <TextBlock
+                                x:Name="LabelsText"
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="No labels"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Content="Manage"
+                            Click="ManageLabels_Click" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{ThemeResource BodyTextBlockStyle}" Text="Lock chat" />
+                            <TextBlock
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Hide this chat behind the locked-chats passcode."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="LockSwitch"
+                            Grid.Column="1"
+                            OnContent=""
+                            OffContent=""
+                            VerticalAlignment="Center"
+                            Toggled="LockSwitch_Toggled" />
+                    </Grid>
+                </Border>
+
+                <TextBlock
+                    Margin="0,8,0,0"
+                    Style="{ThemeResource BodyTextBlockStyle}"
+                    FontWeight="SemiBold"
+                    Text="Export" />
+
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{ThemeResource BodyTextBlockStyle}" Text="Export text" />
+                            <TextBlock
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Save this conversation as a text transcript."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Content="Export"
+                            Click="ExportText_Click" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{ThemeResource BodyTextBlockStyle}" Text="Export with media" />
+                            <TextBlock
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Include downloaded photos, videos, documents and audio."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Content="Export"
+                            Click="ExportMedia_Click" />
+                    </Grid>
+                </Border>
+
+                <TextBlock
+                    Margin="0,8,0,0"
+                    Style="{ThemeResource BodyTextBlockStyle}"
+                    FontWeight="SemiBold"
+                    Text="Actions" />
+
+                <Border
+                    x:Name="BlockCard"
+                    Style="{ThemeResource ZapSettingsCardStyle}"
+                    Visibility="Collapsed">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="BlockTitleText"
+                                Style="{ThemeResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource ZapDangerBrush}"
+                                Text="Block contact" />
+                            <TextBlock
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="They won't be able to call you or send you messages."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            x:Name="BlockButton"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Content="Block"
+                            Foreground="{ThemeResource ZapDangerBrush}"
+                            Click="Block_Click" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{ThemeResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource ZapDangerBrush}"
+                                Text="Clear chat" />
+                            <TextBlock
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Remove all messages while keeping the chat."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Content="Clear"
+                            Foreground="{ThemeResource ZapDangerBrush}"
+                            Click="ClearChat_Click" />
+                    </Grid>
+                </Border>
+
+                <Border
+                    x:Name="LeaveGroupCard"
+                    Style="{ThemeResource ZapSettingsCardStyle}"
+                    Visibility="Collapsed">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{ThemeResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource ZapDangerBrush}"
+                                Text="Leave group" />
+                            <TextBlock
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="You won't receive new messages in this group."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            x:Name="LeaveGroupButton"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Content="Leave"
+                            Foreground="{ThemeResource ZapDangerBrush}"
+                            Click="LeaveGroup_Click" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{ThemeResource ZapSettingsCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{ThemeResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource ZapDangerBrush}"
+                                Text="Delete chat" />
+                            <TextBlock
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Remove this chat and its messages from this device."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Content="Delete"
+                            Foreground="{ThemeResource ZapDangerBrush}"
+                            Click="DeleteChat_Click" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

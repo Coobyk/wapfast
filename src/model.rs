@@ -59,6 +59,44 @@ impl From<&str> for AccountId {
     }
 }
 
+/// Whether this file can be decoded and sent as a WhatsApp view-once photo.
+pub fn is_view_once_photo_file(path: &Path) -> bool {
+    mime_guess2::from_path(path)
+        .first_raw()
+        .is_some_and(|mime| matches!(mime, "image/jpeg" | "image/png" | "image/webp"))
+}
+
+/// What names a staged attachment while work for it finishes off-thread.
+pub type AttachmentId = u64;
+
+/// A display-name mention selected in the composer and captured with a send.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComposerMention {
+    pub id: String,
+    pub name: String,
+}
+
+/// Keyboard movement inside a vertical message list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListNavStep {
+    Previous,
+    Next,
+    First,
+    Last,
+    /// Up by about a page of rows.
+    PageUp(usize),
+    /// Down by about a page of rows.
+    PageDown(usize),
+}
+
+/// A notification click target: its account, chat, and optionally message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotificationTarget {
+    pub account: AccountId,
+    pub chat: String,
+    pub message: Option<String>,
+}
+
 /// A composer quote, optionally from a different chat (a private group reply).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplyTarget {
@@ -932,21 +970,25 @@ pub enum Content {
     },
 }
 
-/// The id prefix of the call entries ZapFast files from call records: the
+/// The id prefix of the call entries WapFast files from call records: the
 /// calls it handled and the phone's call log. They are local, so no receipt,
-/// reaction or deletion is ever sent for them.
+/// reaction or deletion is ever sent for them. The string is an on-disk archive
+/// format identifier and deliberately keeps its ZapFast spelling: existing
+/// rows carry it, and archive queries match it literally.
 pub const CALL_ENTRY_PREFIX: &str = "zapfast-call-";
 
 /// The chat id the entries of calls joined through a call link are filed
 /// under. No chat has it: such a call belongs to none, so its entries show on
-/// the Calls page alone, never in the chat list.
+/// the Calls page alone, never in the chat list. This is another persisted
+/// archive identifier and deliberately keeps its ZapFast spelling.
 pub const CALL_LINK_CHAT: &str = "zapfast-call-link";
 
-/// The id prefix of the disappearing-timer notices ZapFast files from live
-/// setting changes. They are local system rows, never sent anywhere.
+/// The id prefix of the disappearing-timer notices WapFast files from live
+/// setting changes. They are local system rows, never sent anywhere. Like the
+/// call prefixes, this persisted archive identifier keeps its ZapFast spelling.
 pub const TIMER_NOTICE_PREFIX: &str = "zapfast-timer-";
 
-/// Whether `id` is one ZapFast made up for a row of its own, which no server
+/// Whether `id` is one WapFast made up for a row of its own, which no server
 /// ever issued: a call entry, or a disappearing-timer notice. Nothing sent to
 /// WhatsApp may name such an id.
 pub fn local_message_id(id: &str) -> bool {
@@ -2290,7 +2332,7 @@ pub enum PictureSource {
 pub struct PictureEdit {
     /// The staged attachment it replaces, named rather than numbered, so that
     /// removing another attachment cannot point it at a different picture.
-    pub target: crate::app::AttachmentId,
+    pub target: crate::model::AttachmentId,
     pub source: PictureSource,
     /// The source picture's own size, before any turn.
     pub width: u32,
@@ -2303,7 +2345,7 @@ pub struct PictureEdit {
 impl PictureEdit {
     /// A whole, unturned picture from a staged attachment.
     pub fn new(
-        target: crate::app::AttachmentId,
+        target: crate::model::AttachmentId,
         source: PictureSource,
         width: u32,
         height: u32,
@@ -3275,7 +3317,7 @@ pub enum Action {
     /// Scrolls the open chat by about a page, or to the top of its history.
     ScrollPage(Scroll),
     /// Moves the open chat's current message, from its focused message list.
-    MessageCursor(crate::ui::list_nav::Step),
+    MessageCursor(crate::model::ListNavStep),
     /// Gives the open chat's message list keyboard focus.
     FocusMessages,
     /// Opens a message's context menu in the open chat, from the keyboard.
@@ -3443,14 +3485,14 @@ pub enum Action {
         account: AccountId,
         chat: ChatId,
         caption: String,
-        mentions: Vec<crate::app::ComposerMention>,
+        mentions: Vec<crate::model::ComposerMention>,
     },
     /// Removes one pending attachment.
     RemovePending(usize),
     /// Sends the one eligible staged photo as a WhatsApp view-once message.
     SetPendingViewOnce(bool),
     /// Opens the cropper on a staged picture.
-    EditPicture(crate::app::AttachmentId),
+    EditPicture(crate::model::AttachmentId),
     /// Keeps the crop and the turn, replacing the staged picture.
     ApplyPictureEdit,
     /// Closes the cropper, leaving the staged picture as it was.

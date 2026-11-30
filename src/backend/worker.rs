@@ -70,7 +70,6 @@ use super::{
     Command, Event, GroupEdit, LinkStatus, MessageRemovalOutcome, Refusal, SendTurn, Unsent, Waker,
     read_sync::ReadSync,
 };
-use crate::app::PAGE;
 use crate::archive::Archive;
 use crate::model::UploadGate;
 use crate::model::{
@@ -78,6 +77,9 @@ use crate::model::{
     GifPage, LIVE_LOCATION_LIMIT, LinkPreview, Media, MentionRef, Message, Quoted, Reaction,
 };
 use crate::paths::AccountDirs;
+
+/// Initial and incremental message-page size.
+const MESSAGE_PAGE: usize = 60;
 use crate::privacy::{self, PrivacyChoice, PrivacyKind};
 
 /// Delay after the last history chunk before sync is complete.
@@ -795,9 +797,9 @@ fn registered_number(typed: &str, jid: &Jid, pn_jid: Option<&Jid>) -> String {
 fn device_name() -> String {
     let host = crate::util::hostname();
     if host.is_empty() {
-        "ZapFast".to_owned()
+        "WapFast".to_owned()
     } else {
-        format!("ZapFast ({host})")
+        format!("WapFast ({host})")
     }
 }
 
@@ -911,6 +913,11 @@ pub async fn run(
                             }
                             break;
                         }
+                        Some(Command::RemoveAccount) => {
+                            let _ = events.send(Event::AccountRemoved);
+                            waker.wake();
+                            return;
+                        }
                         Some(Command::Shutdown) | None => return,
                         _ => {}
                     }
@@ -930,7 +937,7 @@ pub async fn run(
     let privacy_snapshot =
         !privacy_confirmed && archive.chats().is_ok_and(|chats| !chats.is_empty());
     // A new link receives the phone's favorites and its "Keep chats archived"
-    // with its first sync; only an archive filled before ZapFast followed
+    // with its first sync; only an archive filled before WapFast followed
     // them needs them replayed.
     let replayed = [
         stickers::FAVORITES_RECOVERED,
@@ -972,7 +979,7 @@ pub async fn run(
             && archive
                 .set_meta(contact_names::FIRST_NAMES_RECOVERED, "complete")
                 .is_ok());
-    // Only stars synced before ZapFast followed them were consumed unseen.
+    // Only stars synced before WapFast followed them were consumed unseen.
     let stars_recovered = archive
         .meta(star_recovery::STARS_RECOVERED)
         .ok()
@@ -1378,13 +1385,13 @@ fn invite_error(error: &str) -> String {
 /// unconfirmed. A healthy sync answers well within this.
 const PRIVACY_GRACE: Duration = Duration::from_secs(10);
 
-/// How long ZapFast stays "available" after the window loses focus.
+/// How long WapFast stays "available" after the window loses focus.
 const PRESENCE_LINGER: Duration = Duration::from_secs(10);
 
 /// The window owns every presence transition (#461). Left at the default
 /// `Automatic` policy, the client announces "available" whenever it connects
 /// or the push name syncs, so an account whose window sits in the tray still
-/// shows online and the phone holds back its own notifications. ZapFast
+/// shows online and the phone holds back its own notifications. WapFast
 /// announces through `Command::SetOnline` instead.
 ///
 /// Public so the integration test in `tests/presence.rs` drives the same
@@ -1698,7 +1705,7 @@ struct Worker {
     favorites_pushing: bool,
     /// More favorite changes arrived while a push was running.
     favorites_again: bool,
-    /// The phone's favorites from before ZapFast followed them were replayed.
+    /// The phone's favorites from before WapFast followed them were replayed.
     favorites_recovered: bool,
     /// That replay is running.
     favorites_recovering: bool,
@@ -1706,7 +1713,7 @@ struct Worker {
     first_names_recovered: bool,
     /// That replay is running.
     first_names_recovering: bool,
-    /// The phone's stars from before ZapFast followed them were replayed.
+    /// The phone's stars from before WapFast followed them were replayed.
     stars_recovered: bool,
     /// That replay is running.
     stars_recovering: bool,
@@ -1964,7 +1971,7 @@ const PHONE_RANGE_LOOKBACK: usize = 20;
 
 /// The range WhatsApp checks before it archives or unarchives a chat on the
 /// phone: the chat's newest message. A phone left the chat in place when
-/// the change came without one. A row ZapFast invented (a local call entry,
+/// the change came without one. A row WapFast invented (a local call entry,
 /// a disappearing-timer notice) was never sent under that id, so it gives its
 /// time but names no message, and a message without a time is treated as
 /// none.
@@ -3167,6 +3174,25 @@ impl Worker {
 
     async fn start_bot(&mut self) {
         let path = self.dirs.session_db();
+        // The store creates an empty session database while pairing. Before
+        // that first pairing succeeds there is no linked device, so the
+        // interface must stay on the login view rather than treating the
+        // connecting socket as an existing linked account.
+        let had_session = path.try_exists().unwrap_or(false);
+        let remembered_linked = self.archive.meta("device_linked_v1").ok().flatten();
+        if remembered_linked.is_none() && !had_session {
+            // Once the empty pairing store exists, its file alone no longer
+            // proves anything. Remember that it was never linked so a relink
+            // after spent QR codes stays on the login view.
+            let _ = self.archive.set_meta("device_linked_v1", "0");
+        }
+        let was_linked = match remembered_linked.as_deref() {
+            Some("1") => had_session,
+            Some("0") => false,
+            // Archives written before this marker only have the session file
+            // to go by; preserve their existing linked-account behavior.
+            _ => had_session,
+        };
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -3221,7 +3247,11 @@ impl Worker {
                 let handle = bot.spawn();
                 self.client = Some(handle.client());
                 self.handle = Some(handle);
-                self.set_status(LinkStatus::Connecting);
+                if was_linked {
+                    self.set_status(LinkStatus::Connecting);
+                } else {
+                    self.set_status(self.unlinked());
+                }
             }
             Err(error) => self.set_status(LinkStatus::Failed(format!(
                 "Could not start WhatsApp: {error}"
@@ -4315,7 +4345,7 @@ impl Worker {
             }
             E::ClientOutdated(_) => {
                 self.set_status(LinkStatus::Failed(
-                    "WhatsApp rejected this version of ZapFast. Update the app".to_owned(),
+                    "WhatsApp rejected this version of WapFast. Update the app".to_owned(),
                 ));
             }
             E::Messages(batch) => {
@@ -4717,6 +4747,9 @@ impl Worker {
     }
 
     fn remember_identity(&mut self, pn: Option<Jid>, lid: Option<Jid>, name: Option<String>) {
+        if pn.is_some() || lid.is_some() {
+            let _ = self.archive.set_meta("device_linked_v1", "1");
+        }
         if let Some(pn) = pn {
             let pn = pn.to_non_ad_string();
             let _ = self.archive.set_meta("me_pn", &pn);
@@ -4809,6 +4842,7 @@ impl Worker {
         let _ = std::fs::remove_dir_all(self.dirs.avatar_cache_dir());
         let _ = std::fs::remove_dir_all(self.dirs.media_cache_dir());
         self.emit(Event::Chats(Vec::new()));
+        self.emit(Event::Contacts(Vec::new()));
         self.emit_labels();
         self.emit(Event::Drafts(Vec::new()));
         self.privacy_ready = false;
@@ -7310,7 +7344,7 @@ impl Worker {
                 self.refuse_blocked(command);
                 return;
             }
-            let error = "This conversation is read-only in ZapFast".to_owned();
+            let error = "This conversation is read-only in WapFast".to_owned();
             if matches!(&command, Command::CreatePoll { .. }) {
                 self.emit(Event::PollCreated {
                     chat: chat.clone(),
@@ -7647,7 +7681,7 @@ impl Worker {
             Command::PickFiles { chat, documents } => {
                 let commands = self.commands.clone();
                 tokio::task::spawn_blocking(move || {
-                    let paths = rfd::FileDialog::new()
+                    let paths = crate::backend::file_picker::FileDialog::new()
                         .set_title("Send to WhatsApp")
                         .pick_files()
                         .unwrap_or_default();
@@ -7784,7 +7818,7 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    if let Some(path) = rfd::FileDialog::new()
+                    if let Some(path) = crate::backend::file_picker::FileDialog::new()
                         .set_title("Choose a notification sound")
                         .add_filter("Audio", &["wav", "mp3", "ogg", "oga"])
                         .pick_file()
@@ -7798,7 +7832,7 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    if let Some(path) = rfd::FileDialog::new()
+                    if let Some(path) = crate::backend::file_picker::FileDialog::new()
                         .set_title("Choose a folder for downloads")
                         .pick_folder()
                     {
@@ -7812,26 +7846,26 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    let Some(path) = rfd::FileDialog::new()
+                    let Some(path) = crate::backend::file_picker::FileDialog::new()
                         .set_title("Choose a wallpaper image")
                         .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"])
                         .pick_file()
                     else {
                         return;
                     };
-                    let result = crate::wallpaper::import(&path, &dirs.state);
+                    let result = crate::wallpaper_store::import(&path, &dirs.state);
                     let _ = events.send(Event::WallpaperImagePicked(result));
                     waker.wake();
                 });
             }
-            Command::RemoveWallpaperImage => crate::wallpaper::remove(&self.dirs.state),
+            Command::RemoveWallpaperImage => crate::wallpaper_store::remove(&self.dirs.state),
             Command::SetProfile { name, about } => self.set_profile(name, about),
             Command::PickProfilePicture => {
                 let commands = self.commands.clone();
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    let Some(path) = rfd::FileDialog::new()
+                    let Some(path) = crate::backend::file_picker::FileDialog::new()
                         .set_title("Choose a profile picture")
                         .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"])
                         .pick_file()
@@ -7903,7 +7937,7 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    let Some(path) = rfd::FileDialog::new()
+                    let Some(path) = crate::backend::file_picker::FileDialog::new()
                         .set_title("Choose a group photo")
                         .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"])
                         .pick_file()
@@ -7985,7 +8019,7 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    if let Some(path) = rfd::FileDialog::new()
+                    if let Some(path) = crate::backend::file_picker::FileDialog::new()
                         .set_title("Choose a notification sound")
                         .add_filter("Audio", &["wav", "mp3", "ogg", "oga"])
                         .pick_file()
@@ -7999,7 +8033,7 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    let mut dialog = rfd::FileDialog::new()
+                    let mut dialog = crate::backend::file_picker::FileDialog::new()
                         .set_title("Save attachment")
                         .set_file_name(&name);
                     if let Some(downloads) = directories::UserDirs::new()
@@ -8047,7 +8081,7 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    let mut dialog = rfd::FileDialog::new().set_title("Save album");
+                    let mut dialog = crate::backend::file_picker::FileDialog::new().set_title("Save album");
                     if let Some(downloads) = directories::UserDirs::new()
                         .and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
                     {
@@ -8099,7 +8133,7 @@ impl Worker {
             Command::PickStickerPicture => {
                 let commands = self.commands.clone();
                 tokio::task::spawn_blocking(move || {
-                    let result = match rfd::FileDialog::new()
+                    let result = match crate::backend::file_picker::FileDialog::new()
                         .set_title("Make a sticker")
                         .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "gif"])
                         .pick_file()
@@ -8218,7 +8252,7 @@ impl Worker {
                 let commands = self.commands.clone();
                 let packs = self.packs_dir();
                 tokio::task::spawn_blocking(move || {
-                    let result = match rfd::FileDialog::new()
+                    let result = match crate::backend::file_picker::FileDialog::new()
                         .set_title("Add a sticker pack")
                         .add_filter("Sticker packs", &["wastickers", "zip"])
                         .pick_file()
@@ -8451,7 +8485,7 @@ impl Worker {
                 let Some(client) = self.client.clone() else {
                     self.emit(Event::InvitePreview {
                         code,
-                        result: Err("ZapFast is not connected to WhatsApp".to_owned()),
+                        result: Err("WapFast is not connected to WhatsApp".to_owned()),
                     });
                     return;
                 };
@@ -8480,7 +8514,7 @@ impl Worker {
                 let Some(client) = self.client.clone() else {
                     self.emit(Event::InviteJoined {
                         code,
-                        result: Err("ZapFast is not connected to WhatsApp".to_owned()),
+                        result: Err("WapFast is not connected to WhatsApp".to_owned()),
                     });
                     return;
                 };
@@ -8772,7 +8806,7 @@ impl Worker {
                         // The phone has cleared it; say so rather than leave
                         // the messages here looking as if nothing happened.
                         self.emit(Event::Error(
-                            "The phone cleared this chat, but ZapFast could not clear it here"
+                            "The phone cleared this chat, but WapFast could not clear it here"
                                 .to_owned(),
                         ));
                     }
@@ -9979,7 +10013,7 @@ impl Worker {
             self.emit_chat(&job.0);
             if !reported_read_only {
                 self.emit(Event::Error(
-                    "This conversation is read-only in ZapFast".to_owned(),
+                    "This conversation is read-only in WapFast".to_owned(),
                 ));
                 reported_read_only = true;
             }
@@ -11077,10 +11111,10 @@ impl Worker {
         match self.archive.messages(
             chat,
             before.as_ref().map(|(time, id)| (*time, id.as_str())),
-            PAGE + 1,
+            MESSAGE_PAGE + 1,
         ) {
             Ok(mut messages) => {
-                let complete = messages.len() <= PAGE;
+                let complete = messages.len() <= MESSAGE_PAGE;
                 if !complete {
                     messages.remove(0);
                 }
@@ -11468,7 +11502,7 @@ impl Worker {
             }
             Err(_) => {
                 self.emit(Event::Error(
-                    "WhatsApp accepted the deletion, but ZapFast could not remove its copy. Local cleanup is saved for restart or reconnect".to_owned(),
+                    "WhatsApp accepted the deletion, but WapFast could not remove its copy. Local cleanup is saved for restart or reconnect".to_owned(),
                 ));
                 RemovalHere::Failed
             }
@@ -11541,7 +11575,7 @@ impl Worker {
                 || paths.len() != 1
                 || !paths
                     .first()
-                    .is_some_and(|path| crate::app::Pending::is_view_once_photo_file(path)))
+                    .is_some_and(|path| crate::model::is_view_once_photo_file(path)))
         {
             self.refuse(
                 chat,
@@ -13659,7 +13693,7 @@ fn whatsapp_audio_mime(mime: &str) -> Option<&'static str> {
 /// inline, and WhatsApp drops a video message in another container (a
 /// QuickTime `.mov`, WebM, MKV, AVI) without telling either side, so the
 /// recipient gets nothing (#553). Those go as documents and arrive as the
-/// original file; ZapFast does not transcode.
+/// original file; WapFast does not transcode.
 fn whatsapp_video_mime(mime: &str) -> bool {
     mime == "video/mp4"
 }
@@ -13726,7 +13760,7 @@ async fn prepare_media(
         // Reading a second of frames takes a moment, so off the runtime.
         let poster = {
             let bytes = bytes.clone();
-            tokio::task::spawn_blocking(move || crate::animation::poster(&bytes))
+            tokio::task::spawn_blocking(move || crate::video_codec::poster(&bytes))
                 .await
                 .ok()
                 .flatten()
@@ -14830,7 +14864,7 @@ fn ensure_message_secret(raw: Vec<u8>, secret: Option<&[u8]>) -> Vec<u8> {
 /// The newest row the archive holds for a chat: the point the phone is asked to
 /// clear or delete through. Its range carries that time and no message id, so a
 /// timer notice's own time is as good as a message's, and running to it keeps
-/// nothing ZapFast filed for itself behind. An archive that cannot be read
+/// nothing WapFast filed for itself behind. An archive that cannot be read
 /// yields no boundary at all, because a guessed one would clear the phone past
 /// messages this device never saw, and the dialog would say both sides matched.
 fn clear_boundary(read: crate::archive::Result<Vec<Message>>) -> Option<i64> {
@@ -17493,7 +17527,7 @@ mod tests {
         client
             .persistence_manager()
             .process_command(whatsapp_rust::store::commands::DeviceCommand::SetPushName(
-                "ZapFast".to_owned(),
+                "WapFast".to_owned(),
             ))
             .await;
         worker.client = Some(client);
@@ -20190,7 +20224,7 @@ mod receipt_tests {
         assert_eq!(id, "allowed");
         assert_eq!(job.0, PEER);
         let errors = std::iter::from_fn(|| events.try_recv().ok())
-            .filter(|event| matches!(event, Event::Error(reason) if reason == "This conversation is read-only in ZapFast"))
+            .filter(|event| matches!(event, Event::Error(reason) if reason == "This conversation is read-only in WapFast"))
             .count();
         assert_eq!(errors, 1, "skipped jobs report one error per advance");
         assert_eq!(
@@ -23257,7 +23291,7 @@ mod receipt_tests {
         assert_eq!(newest.id, "theirs");
     }
 
-    /// The archive range names no id ZapFast invented: a timer notice gives
+    /// The archive range names no id WapFast invented: a timer notice gives
     /// its time, like a local call entry, but no message key.
     #[test]
     fn archive_range_leaves_timer_notices_out() {
@@ -23414,7 +23448,7 @@ mod receipt_tests {
         let archived = |worker: &Worker| worker.archive.chat(PEER).unwrap().unwrap().archived;
         worker.store_message(incoming("before", 100), None, None);
         worker.archive.set_archived_at(PEER, true, 200_000).unwrap();
-        // Kept archived, the default, as ZapFast always behaved.
+        // Kept archived, the default, as WapFast always behaved.
         worker.store_message(incoming("kept", 300), None, None);
         assert!(archived(&worker));
 

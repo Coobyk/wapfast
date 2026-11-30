@@ -4,7 +4,7 @@
 //! work. Commands and events cross channels, and events wake the UI.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
@@ -15,6 +15,7 @@ use crate::model::{
 };
 use crate::paths::AccountDirs;
 
+pub(crate) mod file_picker;
 pub(crate) mod picture_edit;
 
 // Re-exported so the picker can detect pasted Signal pack links.
@@ -589,12 +590,12 @@ pub enum Command {
         complete: bool,
     },
     /// Internal: the one-time replay of the phone's contacts, for the first
-    /// names saved before ZapFast kept them, finished.
+    /// names saved before WapFast kept them, finished.
     FirstNamesRecovered {
         complete: bool,
     },
     /// Internal: the one-time replay of the phone's stars, for those made
-    /// before ZapFast followed them, finished.
+    /// before WapFast followed them, finished.
     StarsRecovered {
         complete: bool,
     },
@@ -825,30 +826,30 @@ pub enum Command {
     },
     /// Builds a bounded pasted-picture preview away from the UI thread.
     PreparePicturePreview {
-        target: crate::app::AttachmentId,
+        target: crate::model::AttachmentId,
         width: usize,
         height: usize,
         rgba: Arc<Vec<u8>>,
     },
     /// Internal: the bounded preview produced by a blocking worker.
     PicturePreviewReady {
-        target: crate::app::AttachmentId,
-        image: Option<egui::ColorImage>,
+        target: crate::model::AttachmentId,
+        image: Option<crate::rgba::RgbaImage>,
     },
     /// Reads a staged picture's size, so the cropper can open on it.
     InspectPicture {
-        target: crate::app::AttachmentId,
+        target: crate::model::AttachmentId,
         path: PathBuf,
     },
     /// Internal: the inspected picture's size, or why it could not be read.
     PictureInspected {
-        target: crate::app::AttachmentId,
+        target: crate::model::AttachmentId,
         result: Result<(u32, u32), String>,
     },
     /// Turns and crops a staged picture, writing the result beside the media
     /// cache so it can be sent in place of the original.
     ApplyPictureEdit {
-        target: crate::app::AttachmentId,
+        target: crate::model::AttachmentId,
         source: crate::model::PictureSource,
         width: u32,
         height: u32,
@@ -857,7 +858,7 @@ pub enum Command {
     },
     /// Internal: the edited picture, ready to replace the staged attachment.
     PictureEdited {
-        target: crate::app::AttachmentId,
+        target: crate::model::AttachmentId,
         result: Result<PathBuf, String>,
     },
     /// Creates an empty local sticker pack under the given name.
@@ -1009,7 +1010,7 @@ pub enum Command {
     /// Sets aside an unreadable archive and the linked session, then starts
     /// over with a new archive and a new link.
     StartOverArchive,
-    /// Whether the person is looking at ZapFast. While they are not, the
+    /// Whether the person is looking at WapFast. While they are not, the
     /// linked phone keeps receiving push notifications.
     SetOnline(bool),
     Shutdown,
@@ -1410,18 +1411,18 @@ pub enum Event {
     },
     /// Bounded preview pixels; only the UI uploads the texture.
     PicturePreviewReady {
-        target: crate::app::AttachmentId,
-        image: Option<egui::ColorImage>,
+        target: crate::model::AttachmentId,
+        image: Option<crate::rgba::RgbaImage>,
     },
     /// A staged picture's size, so the cropper can open on it.
     PictureInspected {
-        target: crate::app::AttachmentId,
+        target: crate::model::AttachmentId,
         result: Result<(u32, u32), String>,
     },
     /// An edited picture, ready to replace the staged attachment, or why it
     /// could not be written.
     PictureEdited {
-        target: crate::app::AttachmentId,
+        target: crate::model::AttachmentId,
         result: Result<PathBuf, String>,
     },
     /// A shared sticker pack, ready to view, with its publisher; or why it
@@ -1573,7 +1574,7 @@ pub enum Event {
     },
     /// The current call changed state. The UI renders this and nothing else.
     Call(Box<crate::calls::CallUpdate>),
-    /// A group call ZapFast cannot join while [`crate::calls::GROUP_CALLS_ENABLED`] is off:
+    /// A group call WapFast cannot join while [`crate::calls::GROUP_CALLS_ENABLED`] is off:
     /// ringing (`phase` is `Incoming`), so the window says who is calling and to answer on the
     /// phone, or over, so that word is taken back. It never takes the call screen.
     PhoneOnlyCall(Box<crate::calls::CallUpdate>),
@@ -1583,8 +1584,8 @@ pub enum Event {
     CallLog(Vec<Message>),
     /// One video frame for the call screen: our own preview, the peer's picture, or both.
     CallVideo {
-        local: Option<Arc<egui::ColorImage>>,
-        remote: Option<Arc<egui::ColorImage>>,
+        local: Option<Arc<crate::rgba::RgbaImage>>,
+        remote: Option<Arc<crate::rgba::RgbaImage>>,
         /// Whose picture `remote` is on a group call, by chat id; `None` for the peer of a
         /// one-to-one call.
         from: Option<String>,
@@ -1762,8 +1763,51 @@ pub enum Unsent {
     Gif,
 }
 
-/// Cross-thread window wake handle: repaints whichever window exists.
-pub use fastframe_shell::Waker;
+/// Cross-thread wake handle.
+///
+/// The host interface attaches one thread-safe callback. The backend never
+/// knows whether that callback repaints a window, posts to a queue, or
+/// signals an FFI consumer.
+#[derive(Clone, Default)]
+pub struct Waker {
+    callback: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
+}
+
+impl Waker {
+    /// Installs the callback later wakeups invoke.
+    pub fn attach_callback(&self, callback: Arc<dyn Fn() + Send + Sync>) {
+        *self
+            .callback
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(callback);
+    }
+
+    /// Removes the current callback.
+    pub fn clear_callback(&self) {
+        *self
+            .callback
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+
+    /// Wakes the host interface, when a callback is attached.
+    pub fn wake(&self) {
+        let callback = self
+            .callback
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(callback) = callback {
+            callback();
+        }
+    }
+}
+
+impl std::fmt::Debug for Waker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Waker").finish_non_exhaustive()
+    }
+}
 
 /// UI handle to the backend runtime.
 pub struct Backend {
@@ -1786,14 +1830,14 @@ impl Backend {
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("zapfast-runtime")
+            .thread_name("wapfast-runtime")
             .enable_all()
             .build()
             .expect("unable to start the async runtime");
         let worker_commands = command_tx.clone();
         let (startup, started) = tokio::sync::oneshot::channel();
         let thread = std::thread::Builder::new()
-            .name("zapfast-backend".to_string())
+            .name("wapfast-backend".to_string())
             .spawn(move || {
                 runtime.block_on(async move {
                     if started.await.is_ok() {
@@ -1920,8 +1964,8 @@ impl Backend {
 
     /// Wake an offline demo when its local preview worker finishes.
     #[cfg(any(test, feature = "demo"))]
-    pub(crate) fn attach_demo_window(&self, ctx: &egui::Context) {
-        self.demo_waker.attach(ctx);
+    pub(crate) fn attach_demo_window(&self, callback: Arc<dyn Fn() + Send + Sync>) {
+        self.demo_waker.attach_callback(callback);
     }
 
     /// Captures real UI commands for an offline demo's local responder.
@@ -1960,6 +2004,18 @@ impl Backend {
         self.startup.take()
     }
 
+    /// Releases the startup permit, beginning storage migrations and the link.
+    pub fn start(&mut self) {
+        if let Some(startup) = self.take_startup() {
+            let _ = startup.send(());
+        }
+    }
+
+    /// Drains every queued runtime event.
+    pub fn drain_events(&self) -> Vec<Event> {
+        self.poll()
+    }
+
     /// Asks the runtime to stop, without waiting for it.
     pub fn request_shutdown(&mut self) {
         self.startup.take();
@@ -1986,7 +2042,7 @@ impl Backend {
         };
         while !thread.is_finished() {
             if Instant::now() >= deadline {
-                log::warn!("the backend was still busy when ZapFast quit");
+                log::warn!("the backend was still busy when WapFast quit");
                 return false;
             }
             std::thread::sleep(Duration::from_millis(10));

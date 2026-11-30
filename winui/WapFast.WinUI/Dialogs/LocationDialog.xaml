@@ -1,0 +1,62 @@
+<ContentDialog
+    x:Class="WapFast.WinUI.Dialogs.LocationDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{ThemeResource DefaultContentDialogStyle}"
+    Title="Send location"
+    PrimaryButtonText="Send location"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    PrimaryButtonClick="OnPrimaryClick">
+
+    <Grid MinWidth="440">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock
+            Grid.Row="0"
+            Margin="0,0,0,10"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Text="Enter coordinates, or paste &quot;lat, lon&quot; or a Google Maps link into the latitude field."
+            TextWrapping="Wrap" />
+
+        <Grid Grid.Row="1" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBox
+                x:Name="LatitudeBox"
+                Header="Latitude"
+                PlaceholderText="52.5200"
+                TextChanged="OnCoordinateTextChanged" />
+            <TextBox
+                x:Name="LongitudeBox"
+                Grid.Column="1"
+                Header="Longitude"
+                PlaceholderText="13.4050"
+                TextChanged="OnCoordinateTextChanged" />
+        </Grid>
+
+        <TextBlock
+            x:Name="ErrorText"
+            Grid.Row="2"
+            Margin="0,8,0,0"
+            FontSize="12"
+            Foreground="{ThemeResource ZapDangerBrush}"
+            TextWrapping="Wrap"
+            Visibility="Collapsed" />
+
+        <TextBlock
+            Grid.Row="3"
+            Margin="0,12,0,0"
+            FontSize="12"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Text="Latitude must be between -90 and 90. Longitude must be between -180 and 180."
+            TextWrapping="Wrap" />
+    </Grid>
+</ContentDialog>

@@ -1,0 +1,104 @@
+<ContentDialog
+    x:Class="WapFast.WinUI.Dialogs.MessageInfoDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{ThemeResource DefaultContentDialogStyle}"
+    Title="Message info"
+    CloseButtonText="Close">
+
+    <ContentDialog.Resources>
+        <DataTemplate x:Key="ReceiptRowTemplate">
+            <Grid Margin="0,3,0,0" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    Text="{Binding Name}"
+                    TextTrimming="CharacterEllipsis"
+                    VerticalAlignment="Center" />
+                <TextBlock
+                    Grid.Column="1"
+                    Text="{Binding TimestampText}"
+                    FontSize="11"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+    </ContentDialog.Resources>
+
+    <ScrollViewer MaxHeight="540" VerticalScrollBarVisibility="Auto">
+        <StackPanel MinWidth="440">
+            <Border Style="{ThemeResource ZapCardStyle}">
+                <StackPanel>
+                    <TextBlock
+                        x:Name="KindText"
+                        FontSize="11"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="MESSAGE" />
+                    <TextBlock
+                        x:Name="MessagePreviewText"
+                        Margin="0,4,0,0"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="MessageMetaText"
+                        Margin="0,8,0,0"
+                        FontSize="11"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+
+            <ProgressRing
+                x:Name="LoadingRing"
+                Margin="0,24,0,0"
+                Width="34"
+                Height="34"
+                IsActive="True"
+                HorizontalAlignment="Center" />
+            <TextBlock
+                x:Name="LoadingText"
+                Margin="0,8,0,0"
+                HorizontalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="Waiting for receipt details…" />
+
+            <StackPanel x:Name="ReceiptsPanel" Margin="0,16,0,0" Visibility="Collapsed">
+                <TextBlock Text="Played" FontWeight="SemiBold" />
+                <ItemsControl
+                    x:Name="PlayedList"
+                    Margin="0,4,0,0"
+                    ItemTemplate="{StaticResource ReceiptRowTemplate}" />
+                <TextBlock
+                    x:Name="PlayedEmptyText"
+                    Margin="0,4,0,12"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="No recipients yet" />
+
+                <TextBlock Text="Read" FontWeight="SemiBold" />
+                <ItemsControl
+                    x:Name="ReadList"
+                    Margin="0,4,0,0"
+                    ItemTemplate="{StaticResource ReceiptRowTemplate}" />
+                <TextBlock
+                    x:Name="ReadEmptyText"
+                    Margin="0,4,0,12"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="No recipients yet" />
+
+                <TextBlock Text="Delivered" FontWeight="SemiBold" />
+                <ItemsControl
+                    x:Name="DeliveredList"
+                    Margin="0,4,0,0"
+                    ItemTemplate="{StaticResource ReceiptRowTemplate}" />
+                <TextBlock
+                    x:Name="DeliveredEmptyText"
+                    Margin="0,4,0,0"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="No recipients yet" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

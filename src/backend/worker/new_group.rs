@@ -22,7 +22,7 @@ impl Worker {
         let events = self.events.clone();
         let waker = self.waker.clone();
         tokio::task::spawn_blocking(move || {
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = crate::backend::file_picker::FileDialog::new()
                 .set_title("Choose a group photo")
                 .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"])
                 .pick_file()

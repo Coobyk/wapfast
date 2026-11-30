@@ -1,6 +1,6 @@
 //! WhatsApp account privacy: last seen, online, profile photo, About, groups,
 //! read receipts, and calls. The values live on the phone, not in
-//! `settings.json`; ZapFast reads them on connect and writes one category at a
+//! `settings.json`; WapFast reads them on connect and writes one category at a
 //! time.
 //!
 //! "My contacts except…" is shown when the account holds it, but not offered:
@@ -246,7 +246,8 @@ impl Snapshot {
         }
     }
 
-    /// Sample values for the demo Settings page.
+    /// Sample values for privacy-state tests.
+    #[cfg(test)]
     pub fn demo() -> Self {
         let mut snapshot = Self::default();
         snapshot.apply_fetch(
@@ -265,7 +266,7 @@ impl Snapshot {
     }
 }
 
-/// The categories and values the phone reported that ZapFast shows. A value
+/// The categories and values the phone reported that WapFast shows. A value
 /// the library does not consider valid for its category is left out.
 pub fn values_from_response(
     settings: &PrivacySettingsResponse,

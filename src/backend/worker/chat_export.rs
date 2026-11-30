@@ -98,7 +98,7 @@ impl Worker {
         let commands = self.commands.clone();
         tokio::task::spawn_blocking(move || {
             let extension = if include_media { "zip" } else { "txt" };
-            let target = rfd::FileDialog::new()
+            let target = crate::backend::file_picker::FileDialog::new()
                 .set_title("Export chat")
                 .set_file_name(format!("Chat export.{extension}"))
                 .add_filter(
@@ -178,7 +178,7 @@ impl Worker {
                     if let Ok(root) = root.canonicalize() {
                         anyhow::ensure!(
                             !parent.starts_with(root),
-                            "Choose a folder outside ZapFast's application data"
+                            "Choose a folder outside WapFast's application data"
                         );
                     }
                 }

@@ -1,0 +1,175 @@
+<UserControl
+    x:Class="WapFast.WinUI.Views.CallsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WapFast.WinUI.Controls">
+
+    <Grid Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Matches the chat-list pane: compact Fluent title with breathing room. -->
+        <Grid Margin="16,14,8,4">
+            <TextBlock
+                VerticalAlignment="Center"
+                Style="{ThemeResource SubtitleTextBlockStyle}"
+                Text="Calls" />
+        </Grid>
+
+        <SelectorBar
+            x:Name="CallFilterBar"
+            Grid.Row="1"
+            Margin="12,6,12,4"
+            HorizontalAlignment="Left"
+            SelectionChanged="CallFilterBar_SelectionChanged">
+            <SelectorBarItem x:Name="AllFilterItem" Text="All" Tag="all" />
+            <SelectorBarItem x:Name="MissedFilterItem" Text="Missed" Tag="missed" />
+        </SelectorBar>
+
+        <ListView
+            x:Name="CallList"
+            Grid.Row="2"
+            IsItemClickEnabled="True"
+            ItemContainerStyle="{ThemeResource ZapChatListItemStyle}"
+            SelectionMode="None"
+            ItemClick="CallList_ItemClick">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <controls:AvatarControl
+                            Size="44"
+                            DisplayName="{Binding DisplayName}"
+                            AvatarPath="{Binding AvatarPath}"
+                            VerticalAlignment="Center" />
+
+                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock
+                                Style="{ThemeResource BodyTextBlockStyle}"
+                                FontWeight="SemiBold"
+                                Text="{Binding DisplayName}"
+                                TextTrimming="CharacterEllipsis" />
+
+                            <Grid
+                                Grid.Row="1"
+                                Margin="0,2,0,0"
+                                ColumnSpacing="5"
+                                VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid Width="18" Height="16">
+                                    <FontIcon
+                                        Glyph="{Binding DirectionGlyph}"
+                                        FontSize="11"
+                                        Foreground="{ThemeResource ZapAccentBrush}"
+                                        Visibility="{Binding IncomingIconVisibility}" />
+                                    <FontIcon
+                                        Glyph="{Binding DirectionGlyph}"
+                                        FontSize="11"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Visibility="{Binding OutgoingIconVisibility}" />
+                                    <FontIcon
+                                        Glyph="{Binding DirectionGlyph}"
+                                        FontSize="11"
+                                        Foreground="{ThemeResource ZapDangerBrush}"
+                                        Visibility="{Binding MissedVisualVisibility}" />
+                                </Grid>
+                                <Grid Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{Binding StatusText}"
+                                        TextTrimming="CharacterEllipsis"
+                                        Visibility="{Binding NormalStatusVisibility}" />
+                                    <TextBlock
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource ZapDangerBrush}"
+                                        Text="{Binding StatusText}"
+                                        TextTrimming="CharacterEllipsis"
+                                        Visibility="{Binding MissedVisualVisibility}" />
+                                </Grid>
+                                <TextBlock
+                                    Grid.Column="2"
+                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="•" />
+                                <TextBlock
+                                    Grid.Column="3"
+                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="{Binding TimeText}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </Grid>
+
+                        <StackPanel
+                            Grid.Column="2"
+                            Orientation="Horizontal"
+                            Spacing="4"
+                            VerticalAlignment="Center">
+                            <Button
+                                Style="{ThemeResource ZapIconButtonStyle}"
+                                AutomationProperties.Name="Audio call"
+                                ToolTipService.ToolTip="Audio call"
+                                Click="AudioCall_Click"
+                                Tag="{Binding}">
+                                <FontIcon Glyph="&#xE717;" FontSize="16" />
+                            </Button>
+                            <Button
+                                Style="{ThemeResource ZapIconButtonStyle}"
+                                AutomationProperties.Name="Video call"
+                                ToolTipService.ToolTip="Video call"
+                                Click="VideoCall_Click"
+                                Tag="{Binding}">
+                                <FontIcon Glyph="&#xE714;" FontSize="16" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <StackPanel
+            x:Name="EmptyState"
+            Grid.Row="2"
+            VerticalAlignment="Center"
+            HorizontalAlignment="Center"
+            Spacing="10"
+            Visibility="Collapsed">
+            <FontIcon
+                Glyph="&#xE717;"
+                FontSize="42"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                HorizontalAlignment="Center" />
+            <TextBlock
+                Style="{ThemeResource BodyTextBlockStyle}"
+                FontWeight="SemiBold"
+                HorizontalAlignment="Center"
+                Text="No calls yet" />
+            <TextBlock
+                MaxWidth="320"
+                Style="{ThemeResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="Your WhatsApp voice and video calls will appear here."
+                TextAlignment="Center"
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+</UserControl>

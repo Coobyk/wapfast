@@ -311,16 +311,13 @@ impl WallpaperColor {
     }
 
     /// The colour drawn under `palette`: [`Self::Theme`] is its chat colour,
-    /// read at draw time so a theme switch or Omarchy reload shows at once.
-    pub fn color32(self, palette: &crate::theme::Palette) -> egui::Color32 {
-        match self.rgb() {
-            Some([r, g, b]) => egui::Color32::from_rgb(r, g, b),
-            None => palette.chat,
-        }
+    /// read at draw time so a theme switch or palette reload shows at once.
+    pub fn resolve(self, palette: &crate::theme::Palette) -> [u8; 3] {
+        self.rgb().unwrap_or(palette.chat)
     }
 }
 
-/// How long ZapFast may go without input before the app lock locks it:
+/// How long WapFast may go without input before the app lock locks it:
 /// WhatsApp Web's three choices.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -400,9 +397,17 @@ pub enum NotificationSound {
     System,
     /// No sound.
     None,
-    /// An audio file ZapFast plays itself.
+    /// An audio file WapFast plays itself.
     Custom(std::path::PathBuf),
 }
+/// Remembered window geometry, in logical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WindowGeometry {
+    pub size: Option<[f32; 2]>,
+    pub position: Option<[f32; 2]>,
+    pub maximized: bool,
+}
+
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -418,7 +423,7 @@ pub struct Settings {
     pub(crate) messages_theme: bool,
     /// The interface's typeface.
     pub font: FontChoice,
-    /// Windows and Linux: draw ZapFast's own title bar and window buttons
+    /// Windows and Linux: draw WapFast's own title bar and window buttons
     /// instead of the desktop's. Off by default: on some Intel graphics
     /// drivers a frameless window shows a black band at the top and its
     /// clicks land below where they are drawn (Spotifast #348, #554).
@@ -429,17 +434,17 @@ pub struct Settings {
     pub custom_theme: Option<String>,
     #[serde(
         default,
-        deserialize_with = "fastframe_theme::read_cached_theme",
+        deserialize_with = "crate::theme::read_cached_theme",
         skip_serializing_if = "Option::is_none"
     )]
     pub custom_theme_cache: Option<crate::theme::CustomTheme>,
     #[serde(
         default,
-        deserialize_with = "fastframe_theme::read_cached_theme",
+        deserialize_with = "crate::theme::read_cached_theme",
         skip_serializing_if = "Option::is_none"
     )]
     pub system_theme_cache: Option<crate::theme::CustomTheme>,
-    /// egui zoom factor.
+    /// Interface zoom factor.
     pub zoom: f32,
     pub sidebar_width: f32,
     /// Width of the search pane beside the open chat.
@@ -462,7 +467,7 @@ pub struct Settings {
     pub wallpaper_color: WallpaperColor,
     /// Colour selected for the dark wallpaper picker.
     pub dark_wallpaper_color: WallpaperColor,
-    /// ZapFast's own copy of the chosen wallpaper image, drawn in place of the
+    /// WapFast's own copy of the chosen wallpaper image, drawn in place of the
     /// colour and doodles in light and dark mode alike.
     pub wallpaper_image: Option<std::path::PathBuf>,
     /// Last open chat, restored at startup.
@@ -477,7 +482,7 @@ pub struct Settings {
     /// User GIPHY API key. Empty uses the optional built-in key.
     pub giphy_key: String,
     /// Keep the app linked in the tray when the window closes. On macOS,
-    /// where a closed ZapFast always stays in the Dock, whether it has a
+    /// where a closed WapFast always stays in the Dock, whether it has a
     /// menu-bar item.
     pub keep_running_in_background: bool,
     /// Desktop notifications while away from the chat.
@@ -531,10 +536,10 @@ pub struct Settings {
     /// Salted, slow verifier of the app lock password
     /// ([`crate::app_lock::verifier`]); `None` leaves the app lock off.
     pub app_lock_hash: Option<String>,
-    /// How long ZapFast may go unused before the app lock locks it.
+    /// How long WapFast may go unused before the app lock locks it.
     pub app_lock_after: AutoLock,
     /// Last window width in logical pixels (points at zoom 1), remembered
-    /// across restarts; see [`fastframe_shell::window::Geometry`]. `None`
+    /// across restarts; see [`WindowGeometry`]. `None`
     /// uses the default size.
     pub window_width: Option<f32>,
     /// Last window height in logical pixels. See [`Self::window_width`].
@@ -616,11 +621,14 @@ impl Default for Settings {
 ///    mode) become [`WallpaperColor::Theme`], the new default.
 pub const SETTINGS_VERSION: u32 = 1;
 
-/// Optional build-time GIPHY key from `ZAPFAST_GIPHY_KEY`.
-/// The previous name remains accepted for existing build setups.
-pub const BUILT_IN_GIPHY_KEY: Option<&str> = match option_env!("ZAPFAST_GIPHY_KEY") {
+/// Optional build-time GIPHY key from `WAPFAST_GIPHY_KEY`.
+/// The previous names remain accepted for existing build setups.
+pub const BUILT_IN_GIPHY_KEY: Option<&str> = match option_env!("WAPFAST_GIPHY_KEY") {
     Some(key) if !key.is_empty() => Some(key),
-    _ => option_env!("FASTSAPP_GIPHY_KEY"),
+    _ => match option_env!("ZAPFAST_GIPHY_KEY") {
+        Some(key) if !key.is_empty() => Some(key),
+        _ => option_env!("FASTSAPP_GIPHY_KEY"),
+    },
 };
 
 impl Settings {
@@ -633,8 +641,8 @@ impl Settings {
     }
 
     /// The wallpaper colour for `palette`, with Theme resolved against it.
-    pub fn wallpaper_background(&self, palette: &crate::theme::Palette) -> egui::Color32 {
-        self.wallpaper_color_for(palette.dark).color32(palette)
+    pub fn wallpaper_background(&self, palette: &crate::theme::Palette) -> [u8; 3] {
+        self.wallpaper_color_for(palette.dark).resolve(palette)
     }
 
     pub(crate) fn cached_palette(&self) -> Option<crate::theme::Palette> {
@@ -662,8 +670,8 @@ impl Settings {
 
     /// The remembered window geometry for the next window. A size or
     /// position counts only when both of its values are there.
-    pub fn window_geometry(&self) -> fastframe_shell::window::Geometry {
-        fastframe_shell::window::Geometry {
+    pub fn window_geometry(&self) -> WindowGeometry {
+        WindowGeometry {
             size: self
                 .window_width
                 .zip(self.window_height)
@@ -674,7 +682,7 @@ impl Settings {
     }
 
     /// Stores the window geometry in the settings' own fields.
-    pub fn set_window_geometry(&mut self, geometry: fastframe_shell::window::Geometry) {
+    pub fn set_window_geometry(&mut self, geometry: WindowGeometry) {
         (self.window_width, self.window_height) = geometry.size.map(|[w, h]| (w, h)).unzip();
         (self.window_x, self.window_y) = geometry.position.map(|[x, y]| (x, y)).unzip();
         self.window_maximized = geometry.maximized;
@@ -1101,12 +1109,12 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(
             settings.window_geometry(),
-            fastframe_shell::window::Geometry::default()
+            WindowGeometry::default()
         );
         let older: Settings = serde_json::from_str(r#"{"zoom":1.25}"#).unwrap();
         assert_eq!(
             older.window_geometry(),
-            fastframe_shell::window::Geometry::default()
+            WindowGeometry::default()
         );
         // Half a size or position is no size or position.
         let half = Settings {
@@ -1116,7 +1124,7 @@ mod tests {
         };
         assert_eq!(
             half.window_geometry(),
-            fastframe_shell::window::Geometry::default()
+            WindowGeometry::default()
         );
     }
 
@@ -1124,7 +1132,7 @@ mod tests {
     /// fields and comes back from a saved file unchanged.
     #[test]
     fn the_window_geometry_round_trips_through_the_settings_file() {
-        let geometry = fastframe_shell::window::Geometry {
+        let geometry = WindowGeometry {
             size: Some([1280.0, 800.0]),
             position: Some([100.0, 50.0]),
             maximized: true,
@@ -1152,7 +1160,7 @@ mod tests {
         assert_eq!(loaded.window_geometry(), geometry);
 
         // Without a position (Wayland) none is stored.
-        remembered.set_window_geometry(fastframe_shell::window::Geometry {
+        remembered.set_window_geometry(WindowGeometry {
             position: None,
             ..geometry
         });
@@ -1308,7 +1316,7 @@ mod tests {
         assert_eq!(settings.wallpaper_background(&light), light.chat);
         assert_eq!(settings.wallpaper_background(&dark), dark.chat);
         let mut custom = Palette::dark();
-        custom.chat = egui::Color32::from_rgb(30, 30, 46);
+        custom.chat = [30, 30, 46];
         assert_eq!(settings.wallpaper_background(&custom), custom.chat);
         // A fixed colour ignores the palette.
         let chosen = Settings {
@@ -1317,7 +1325,7 @@ mod tests {
         };
         assert_eq!(
             chosen.wallpaper_background(&custom),
-            egui::Color32::from_rgb(15, 36, 36)
+            [15, 36, 36]
         );
         assert_eq!(chosen.wallpaper_background(&light), light.chat);
     }

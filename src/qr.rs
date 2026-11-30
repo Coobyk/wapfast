@@ -1,16 +1,20 @@
-//! Vector-painted pairing QR code for sharp output at any zoom.
-
-use egui::{Color32, Rect, Ui, pos2, vec2};
+//! Pairing QR code matrix generation.
+//!
+//! Rendering is left to the host interface; this module exposes the module
+//! matrix and quiet-zone size needed to draw it sharply at any scale.
 
 /// QR quiet-zone width in modules.
-const QUIET: usize = 4;
+pub const QUIET: usize = 4;
 
+/// A QR code as rows of dark and light modules.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Qr {
     width: usize,
     dark: Vec<bool>,
 }
 
 impl Qr {
+    /// Encodes `text`, returning `None` when it does not fit in a QR code.
     pub fn encode(text: &str) -> Option<Self> {
         let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
         let width = code.width();
@@ -22,36 +26,24 @@ impl Qr {
         Some(Self { width, dark })
     }
 
-    /// Paints the largest centered code that fits `rect`, including a white quiet zone.
-    pub fn paint(&self, ui: &Ui, rect: Rect, dark: Color32, light: Color32) {
-        let total = self.width + 2 * QUIET;
-        // Use whole device pixels per module to avoid seams.
-        let ppp = ui.ctx().pixels_per_point();
-        let module = ((rect.width().min(rect.height()) / total as f32) * ppp).floor() / ppp;
-        if module <= 0.0 {
-            return;
-        }
-        let side = module * total as f32;
-        let origin = rect.center() - vec2(side, side) / 2.0;
-        let painter = ui.painter();
-        painter.rect_filled(Rect::from_min_size(origin, vec2(side, side)), 4.0, light);
-        let content = origin + vec2(module, module) * QUIET as f32;
-        for y in 0..self.width {
-            let mut x = 0;
-            while x < self.width {
-                if !self.dark[y * self.width + x] {
-                    x += 1;
-                    continue;
-                }
-                let start = x;
-                while x < self.width && self.dark[y * self.width + x] {
-                    x += 1;
-                }
-                let min = content + vec2(start as f32 * module, y as f32 * module);
-                let max = pos2(min.x + (x - start) as f32 * module, min.y + module);
-                painter.rect_filled(Rect::from_min_max(min, max), 0.0, dark);
-            }
-        }
+    /// Modules along one side, without the quiet zone.
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Modules along one side including the quiet zone on every side.
+    pub fn width_with_quiet_zone(&self) -> usize {
+        self.width + 2 * QUIET
+    }
+
+    /// Whether the module at `(x, y)` is dark, without quiet-zone offsets.
+    pub fn is_dark(&self, x: usize, y: usize) -> bool {
+        x < self.width && y < self.width && self.dark[y * self.width + x]
+    }
+
+    /// The module rows without a quiet zone.
+    pub fn modules(&self) -> &[bool] {
+        &self.dark
     }
 }
 
@@ -63,9 +55,9 @@ mod tests {
     fn encodes_a_linking_string() {
         let qr = Qr::encode("2@abcdefghijklmnopqrstuvwxyz,ABCDEFGHIJKLMNOPQRSTUVWXYZ,0123456789,=")
             .expect("encodes");
-        assert!(qr.width >= 21);
-        assert_eq!(qr.dark.len(), qr.width * qr.width);
-        // The finder-pattern corner is always dark.
-        assert!(qr.dark[0]);
+        assert!(qr.width() >= 21);
+        assert_eq!(qr.modules().len(), qr.width() * qr.width());
+        assert!(qr.is_dark(0, 0));
+        assert_eq!(qr.width_with_quiet_zone(), qr.width() + 2 * QUIET);
     }
 }

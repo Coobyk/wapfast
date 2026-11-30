@@ -20,16 +20,86 @@ pub struct AppDirs {
 
 impl AppDirs {
     pub fn discover() -> Self {
-        match Self::of("zapfast") {
-            Some(dirs) => dirs,
+        match Self::of("wapfast") {
+            Some(mut dirs) => {
+                if let Some(old) = Self::of("zapfast") {
+                    dirs.adopt_zapfast(&old);
+                }
+                dirs
+            }
             None => {
                 let fallback = std::env::current_dir().unwrap_or_default();
                 Self {
-                    config: fallback.join("zapfast-config"),
-                    state: fallback.join("zapfast-state"),
-                    cache: fallback.join("zapfast-cache"),
-                    runtime: fallback.join("zapfast-run"),
+                    config: fallback.join("wapfast-config"),
+                    state: fallback.join("wapfast-state"),
+                    cache: fallback.join("wapfast-cache"),
+                    runtime: fallback.join("wapfast-run"),
                 }
+            }
+        }
+    }
+
+    /// Moves ZapFast's per-user directories forward before anything opens
+    /// them. Each directory moves whole; a directory already present under
+    /// WapFast wins, and the ZapFast one is left untouched. A failure leaves
+    /// that category at its old path for this run rather than starting beside
+    /// the user's data with an empty replacement.
+    fn adopt_zapfast(&mut self, old: &Self) {
+        for (kind, from, to) in [
+            ("config", &old.config, &self.config),
+            ("cache", &old.cache, &self.cache),
+            ("runtime", &old.runtime, &self.runtime),
+        ] {
+            match migrate_product_directory(from, to, true) {
+                Ok(Migration::Moved) => log::info!(
+                    "migrated the ZapFast {kind} directory from {} to {}",
+                    from.display(),
+                    to.display()
+                ),
+                Ok(Migration::AlreadyPresent) => {
+                    if from.exists() {
+                        log::info!(
+                            "keeping the existing WapFast {kind} directory {}; ZapFast's {} is untouched",
+                            to.display(),
+                            from.display()
+                        );
+                    }
+                }
+                Ok(Migration::Absent) => {}
+                Err(error) => log::error!(
+                    "could not migrate the ZapFast {kind} directory from {} to {}: {error}",
+                    from.display(),
+                    to.display()
+                ),
+            }
+        }
+
+        if self.state.exists() {
+            if old.state.exists() {
+                log::info!(
+                    "keeping the existing WapFast state directory {}; ZapFast's {} is untouched",
+                    self.state.display(),
+                    old.state.display()
+                );
+            }
+            return;
+        }
+        if !old.state.exists() {
+            return;
+        }
+        match migrate_state_directory(&old.state, &self.state) {
+            Ok(()) => log::info!(
+                "migrated the ZapFast state directory from {} to {}",
+                old.state.display(),
+                self.state.display()
+            ),
+            Err(error) => {
+                log::error!(
+                    "could not migrate the ZapFast state directory from {} to {}: {error}; using the old directory for this run",
+                    old.state.display(),
+                    self.state.display()
+                );
+                self.state = old.state.clone();
             }
         }
     }
@@ -55,11 +125,6 @@ impl AppDirs {
         for name in ["fastsapp", "fastwhatsapp"] {
             if let Some(old) = Self::of(name) {
                 self.adopt(&old)?;
-            }
-            if let (Some(from), Some(to)) =
-                (eframe::storage_dir(name), eframe::storage_dir("zapfast"))
-            {
-                adopt_directory(&from, &to)?;
             }
         }
         Ok(())
@@ -242,7 +307,7 @@ impl AppDirs {
 
     /// Current-run log, replaced at startup.
     pub fn log_file(&self) -> PathBuf {
-        self.state.join("zapfast.log")
+        self.state.join("wapfast.log")
     }
 
     /// Panic log written before process exit.
@@ -413,6 +478,263 @@ fn runtime_dir(project: &ProjectDirs, state: &Path) -> PathBuf {
     let mut name = state.file_name().unwrap_or_default().to_os_string();
     name.push(".run");
     state.with_file_name(name)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Migration {
+    Moved,
+    AlreadyPresent,
+    Absent,
+}
+
+/// Moves one product directory, preferring a rename and falling back to a
+/// verified recursive copy when the rename fails (usually across volumes).
+/// `delete_source` is false while a caller has post-copy verification of its
+/// own; the source is then removed only after that succeeds.
+fn migrate_product_directory(
+    from: &Path,
+    to: &Path,
+    delete_source: bool,
+) -> std::io::Result<Migration> {
+    if !from.exists() {
+        return Ok(Migration::Absent);
+    }
+    if to.try_exists()? {
+        return Ok(Migration::AlreadyPresent);
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::rename(from, to) {
+        Ok(()) => Ok(Migration::Moved),
+        Err(rename_error) => {
+            log::info!(
+                "could not rename {} to {} ({rename_error}); copying and verifying instead",
+                from.display(),
+                to.display()
+            );
+            let copied = copy_directory(from, to).and_then(|_| verify_directory(from, to));
+            if let Err(copy_error) = copied {
+                // `to` did not exist when this migration began, so a partial
+                // copy there is ours to remove. The source is never removed
+                // unless verification completed.
+                if to.exists() && let Err(error) = std::fs::remove_dir_all(to) {
+                    log::warn!(
+                        "could not remove the incomplete migrated directory {}: {error}",
+                        to.display()
+                    );
+                }
+                return Err(std::io::Error::other(format!(
+                    "rename failed: {rename_error}; copy failed: {copy_error}"
+                )));
+            }
+            if delete_source {
+                std::fs::remove_dir_all(from)?;
+            }
+            Ok(Migration::Moved)
+        }
+    }
+}
+
+fn copy_directory(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_directory(&source, &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(&source, &target)?;
+        } else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                format!("cannot copy symbolic link {}", source.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum InventoryKind {
+    Directory,
+    File,
+}
+
+fn verify_directory(from: &Path, to: &Path) -> std::io::Result<()> {
+    let source = inventory(from)?;
+    let copied = inventory(to)?;
+    if source != copied {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the copied directory does not have the same entries as its source",
+        ));
+    }
+    for (relative, kind) in source {
+        if kind != InventoryKind::File {
+            continue;
+        }
+        if !same_file_contents(&from.join(&relative), &to.join(&relative))? {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("copied file {} does not match its source", relative.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn inventory(root: &Path) -> std::io::Result<Vec<(PathBuf, InventoryKind)>> {
+    fn walk(
+        root: &Path,
+        directory: &Path,
+        entries: &mut Vec<(PathBuf, InventoryKind)>,
+    ) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .to_path_buf();
+            if kind.is_dir() {
+                entries.push((relative, InventoryKind::Directory));
+                walk(root, &path, entries)?;
+            } else if kind.is_file() {
+                entries.push((relative, InventoryKind::File));
+            } else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    format!("cannot verify symbolic link {}", path.display()),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    let mut entries = Vec::new();
+    walk(root, root, &mut entries)?;
+    entries.sort();
+    Ok(entries)
+}
+
+fn fill(reader: &mut impl std::io::Read, buffer: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match reader.read(&mut buffer[filled..])? {
+            0 => break,
+            read => filled += read,
+        }
+    }
+    Ok(filled)
+}
+
+fn same_file_contents(first: &Path, second: &Path) -> std::io::Result<bool> {
+    if first.metadata()?.len() != second.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut first = std::fs::File::open(first)?;
+    let mut second = std::fs::File::open(second)?;
+    let mut first_buffer = [0; 64 * 1024];
+    let mut second_buffer = [0; 64 * 1024];
+    loop {
+        let first_read = fill(&mut first, &mut first_buffer)?;
+        let second_read = fill(&mut second, &mut second_buffer)?;
+        if first_read != second_read
+            || first_buffer[..first_read] != second_buffer[..second_read]
+        {
+            return Ok(false);
+        }
+        if first_read == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+fn archive_paths(state: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut archives = Vec::new();
+    let root_archive = state.join("archive.db");
+    if root_archive.exists() {
+        archives.push(root_archive);
+    }
+    let accounts = state.join("accounts");
+    if accounts.is_dir() {
+        for entry in std::fs::read_dir(accounts)? {
+            let archive = entry?.path().join("archive.db");
+            if archive.exists() {
+                archives.push(archive);
+            }
+        }
+    }
+    Ok(archives)
+}
+
+fn export_archive_keys(
+    state: &Path,
+) -> std::io::Result<Vec<(PathBuf, zeroize::Zeroizing<[u8; 32]>)>> {
+    let mut exported = Vec::new();
+    for archive in archive_paths(state)? {
+        if let Some((_identity, key)) = crate::archive::export_zapfast_archive_key(&archive)
+            .map_err(|error| std::io::Error::other(format!("{error:#}")))?
+        {
+            exported.push((
+                archive
+                    .strip_prefix(state)
+                    .map_err(|error| std::io::Error::other(error.to_string()))?
+                    .to_path_buf(),
+                key,
+            ));
+        }
+    }
+    Ok(exported)
+}
+
+fn import_archive_keys(
+    state: &Path,
+    keys: &[(PathBuf, zeroize::Zeroizing<[u8; 32]>)],
+) -> std::io::Result<()> {
+    for (relative, key) in keys {
+        crate::archive::import_zapfast_archive_key(&state.join(relative), key)
+            .map_err(|error| std::io::Error::other(format!("{error:#}")))?;
+    }
+    Ok(())
+}
+
+/// Migrates state, including every archive key whose credential identity is a
+/// digest of its old path. Keys are read before the move and written and read
+/// back after it. On a copy fallback the old directory is deleted only after
+/// both the file verification and the keyring verification have passed.
+fn migrate_state_directory(from: &Path, to: &Path) -> std::io::Result<()> {
+    let keys = export_archive_keys(from)?;
+    if migrate_product_directory(from, to, false)? != Migration::Moved {
+        return Ok(());
+    }
+    let source_left_by_copy = from.exists();
+    if let Err(error) = import_archive_keys(to, &keys) {
+        if source_left_by_copy {
+            if to.exists() && let Err(remove) = std::fs::remove_dir_all(to) {
+                log::warn!(
+                    "could not remove the incomplete migrated state directory {}: {remove}",
+                    to.display()
+                );
+            }
+        } else if to.exists() && !from.exists() {
+            if let Err(rename) = std::fs::rename(to, from) {
+                log::error!(
+                    "could not put the unmigrated state directory back at {}: {rename}",
+                    from.display()
+                );
+            }
+        }
+        return Err(error);
+    }
+    if source_left_by_copy && from.exists() {
+        std::fs::remove_dir_all(from)?;
+    }
+    Ok(())
 }
 
 /// Rename whole directories so SQLite databases travel with their WAL files.

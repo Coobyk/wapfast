@@ -1,0 +1,331 @@
+<Window
+    x:Class="WapFast.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:WapFast.WinUI"
+    xmlns:controls="using:WapFast.WinUI.Controls"
+    xmlns:models="using:WapFast.WinUI.Models"
+    xmlns:views="using:WapFast.WinUI.Views"
+    Title="WapFast">
+
+    <Grid x:Name="RootGrid" PreviewKeyDown="RootGrid_PreviewKeyDown">
+        <Grid.Resources>
+            <local:BoolVisConverter x:Key="BoolVis" />
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom caption strip: transparent so Mica Alt flows edge to edge -->
+        <Grid
+            x:Name="AppTitleBar"
+            Grid.Row="0"
+            Height="40"
+            Background="Transparent">
+            <StackPanel
+                Margin="16,0,160,0"
+                Orientation="Horizontal"
+                VerticalAlignment="Center"
+                Spacing="8">
+                <Image
+                    Width="16"
+                    Height="16"
+                    Source="ms-appx:///Assets/wapfast.ico" />
+                <TextBlock
+                    Text="WapFast"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    FontWeight="SemiBold"
+                    VerticalAlignment="Center" />
+                <ProgressRing
+                    x:Name="SyncProgress"
+                    Width="14"
+                    Height="14"
+                    IsActive="False"
+                    Visibility="Collapsed" />
+                <TextBlock
+                    x:Name="SyncPercentText"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed" />
+                <Border
+                    x:Name="ConnectionPill"
+                    Padding="8,2"
+                    CornerRadius="4"
+                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="ConnectionText"
+                        FontSize="11"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <NavigationView
+            x:Name="NavView"
+            Grid.Row="1"
+            Background="Transparent"
+            CompactModeThresholdWidth="1008"
+            CompactPaneLength="48"
+            ExpandedModeThresholdWidth="1280"
+            IsBackButtonVisible="Collapsed"
+            IsPaneToggleButtonVisible="True"
+            IsSettingsVisible="True"
+            IsTitleBarAutoPaddingEnabled="False"
+            ItemInvoked="NavView_ItemInvoked"
+            OpenPaneLength="208"
+            PaneDisplayMode="Left"
+            SelectionChanged="NavView_SelectionChanged">
+
+            <!-- Let Mica show through the pane instead of the stock opaque layer -->
+            <NavigationView.Resources>
+                <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
+            </NavigationView.Resources>
+
+            <NavigationView.MenuItems>
+                <NavigationViewItem
+                    x:Name="NavChats"
+                    Tag="Chats"
+                    Content="Chats"
+                    ToolTipService.ToolTip="Chats">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8BD;" />
+                    </NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge>
+                        <InfoBadge x:Name="UnreadBadge" Visibility="Collapsed" />
+                    </NavigationViewItem.InfoBadge>
+                </NavigationViewItem>
+                <NavigationViewItem
+                    x:Name="NavCalls"
+                    Tag="Calls"
+                    Content="Calls"
+                    ToolTipService.ToolTip="Calls">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE717;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem
+                    x:Name="NavStarred"
+                    Tag="Starred"
+                    Content="Starred"
+                    ToolTipService.ToolTip="Starred messages">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE734;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem
+                    x:Name="NavArchived"
+                    Tag="Archived"
+                    Content="Archived"
+                    ToolTipService.ToolTip="Archived chats"
+                    Visibility="Collapsed">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE7B8;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem
+                    x:Name="NavLocked"
+                    Tag="Locked"
+                    Content="Locked"
+                    ToolTipService.ToolTip="Locked chats"
+                    Visibility="Collapsed">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE72E;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem
+                    x:Name="NavLockNow"
+                    Content="Lock now"
+                    SelectsOnInvoked="False"
+                    ToolTipService.ToolTip="Lock WapFast now"
+                    Visibility="Collapsed">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE72E;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
+
+            <NavigationView.PaneFooter>
+                <Grid Margin="0,0,0,10">
+                    <Button
+                        x:Name="AccountButton"
+                        MinWidth="36"
+                        Height="36"
+                        Padding="4,0"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Left"
+                        Margin="4,0,4,0"
+                        Background="Transparent"
+                        CornerRadius="6"
+                        ToolTipService.ToolTip="Accounts">
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="AccountMenu" Opening="AccountMenu_Opening" Placement="RightEdgeAlignedTop" />
+                        </Button.Flyout>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <controls:AvatarControl
+                                x:Name="AccountAvatar"
+                                Size="28"
+                                DisplayName="Account" />
+                            <TextBlock
+                                x:Name="AccountNameText"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Center"
+                                FontSize="14"
+                                Text="Account"
+                                TextTrimming="CharacterEllipsis"
+                                Visibility="{Binding IsPaneOpen, ElementName=NavView, Converter={StaticResource BoolVis}}" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </NavigationView.PaneFooter>
+
+            <!-- Workspace: master / detail hosted inside the nav content area -->
+            <Grid x:Name="ShellArea">
+                <Grid x:Name="BaseShell">
+                    <Grid x:Name="MainContentGrid">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="ListColumn" Width="360" />
+                            <ColumnDefinition x:Name="WorkspaceColumn" Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Grid
+                            x:Name="ListPane"
+                            Grid.Column="0"
+                            Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="1" />
+                            </Grid.ColumnDefinitions>
+                            <views:ChatListView x:Name="ChatList" />
+                            <views:CallsView x:Name="Calls" Visibility="Collapsed" />
+                            <Rectangle
+                                Grid.Column="1"
+                                Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        </Grid>
+
+                        <views:ConversationView
+                            x:Name="Conversation"
+                            Grid.Column="1"
+                            Visibility="Collapsed" />
+
+                        <Grid
+                            x:Name="EmptyState"
+                            Grid.Column="1"
+                            Background="Transparent">
+                            <StackPanel
+                                Width="340"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Spacing="4">
+                                <Border
+                                    Width="76"
+                                    Height="76"
+                                    Margin="0,0,0,16"
+                                    HorizontalAlignment="Center"
+                                    Background="{ThemeResource ZapAccentSubtleBrush}"
+                                    CornerRadius="38">
+                                    <Image
+                                        Width="40"
+                                        Height="40"
+                                        Source="ms-appx:///Assets/wapfast.ico" />
+                                </Border>
+                                <TextBlock
+                                    Text="WapFast for Windows"
+                                    Style="{ThemeResource SubtitleTextBlockStyle}"
+                                    HorizontalAlignment="Center" />
+                                <TextBlock
+                                    Margin="0,6,0,0"
+                                    HorizontalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{ThemeResource BodyTextBlockStyle}"
+                                    Text="Select a chat to start reading, or begin a new conversation."
+                                    TextAlignment="Center"
+                                    TextWrapping="Wrap" />
+                                <Button
+                                    Margin="0,18,0,0"
+                                    HorizontalAlignment="Center"
+                                    Click="EmptyNewChat_Click"
+                                    Content="New chat"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <views:ChatSearchPane
+                            x:Name="ChatSearch"
+                            Grid.Column="2"
+                            Width="320"
+                            Visibility="Collapsed" />
+
+                        <views:InfoPanelView
+                            x:Name="InfoPanel"
+                            Grid.Column="3"
+                            Width="360"
+                            Visibility="Collapsed" />
+
+                        <Grid
+                            x:Name="SettingsHost"
+                            Grid.Column="0"
+                            Grid.ColumnSpan="4"
+                            Background="Transparent"
+                            Visibility="Collapsed">
+                            <views:SettingsView x:Name="Settings" />
+                        </Grid>
+                    </Grid>
+                </Grid>
+
+                <views:ActiveCallOverlay
+                    x:Name="ActiveCallOverlayControl"
+                    Visibility="Collapsed" />
+            </Grid>
+        </NavigationView>
+
+        <views:LoginView
+            x:Name="LoginOverlay"
+            Grid.Row="1"
+            Visibility="Collapsed" />
+
+        <views:AppLockView
+            x:Name="AppLockOverlay"
+            Grid.Row="1"
+            Visibility="Collapsed" />
+
+        <ItemsControl
+            x:Name="ToastHost"
+            Grid.Row="0"
+            Grid.RowSpan="2"
+            Width="360"
+            Margin="0,50,16,0"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Top">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <StackPanel Spacing="8" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="models:ToastItemVm">
+                    <InfoBar
+                        Width="360"
+                        CloseButtonClick="Toast_CloseButtonClick"
+                        IsClosable="True"
+                        IsOpen="True"
+                        Message="{x:Bind Message}"
+                        Severity="{x:Bind Severity}">
+                        <InfoBar.Shadow>
+                            <ThemeShadow />
+                        </InfoBar.Shadow>
+                    </InfoBar>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </Grid>
+</Window>

@@ -1,0 +1,21 @@
+<UserControl
+    x:Class="WapFast.WinUI.Controls.AvatarControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="RootGrid" Width="40" Height="40">
+        <PersonPicture
+            x:Name="Picture"
+            Width="40"
+            Height="40" />
+        <Ellipse
+            x:Name="BadgeDot"
+            Width="10"
+            Height="10"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Fill="{ThemeResource ZapAccentBrush}"
+            Stroke="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+            StrokeThickness="1.5"
+            Visibility="Collapsed" />
+    </Grid>
+</UserControl>

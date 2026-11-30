@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use super::Archive;
 use crate::model::Content;
 
-const PAGE: i64 = 128;
+pub(crate) const PAGE: i64 = 128;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -46,7 +46,7 @@ impl Archive {
         ensure!(!known.locked, "Locked chats cannot be exported");
         let folder = target.parent().context("Choose an export folder")?;
         let mut transcript = tempfile::NamedTempFile::new_in(folder)?;
-        writeln!(transcript, "ZapFast chat export: {}", one_line(&known.name))?;
+        writeln!(transcript, "WapFast chat export: {}", one_line(&known.name))?;
         writeln!(
             transcript,
             "Times are UTC. Only locally saved messages are included."

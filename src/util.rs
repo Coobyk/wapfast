@@ -24,9 +24,9 @@ pub fn international_phone(input: &str) -> Option<String> {
     (!bracket && (7..=15).contains(&digits.len()) && !digits.starts_with('0')).then_some(digits)
 }
 
-/// File-loader identifier for a native path. egui requires a slash after
-/// `file://` on Windows or it interprets a drive path as a UNC hostname.
-/// Keep native characters: egui's loader does not percent-decode URLs.
+/// File-loader identifier for a native path. Windows needs a slash after
+/// `file://` or a drive path reads as a UNC hostname.
+/// Keep native characters: host image loaders do not percent-decode URLs.
 pub fn image_uri(path: &std::path::Path) -> String {
     image_uri_for_platform(&path.to_string_lossy(), cfg!(windows))
 }
@@ -95,15 +95,11 @@ mod clock_preference {
         gnome().unwrap_or_else(locale)
     }
 
-    /// GNOME keeps its own clock format, independent of the locale. It is
-    /// read through the desktop portal, which works inside a Flatpak too.
+    /// A desktop environment may keep its own clock format. The core has no
+    /// desktop integration, so the locale decides unless a host supplies a
+    /// different clock format itself.
     fn gnome() -> Option<bool> {
-        if !fastframe_desktop::is_gnome() {
-            return None;
-        }
-        clock_format(
-            fastframe_desktop::setting("org.gnome.desktop.interface", "clock-format").as_deref(),
-        )
+        None
     }
 
     /// Whether GNOME's `clock-format` names a 12-hour clock, or `None` for
@@ -766,9 +762,9 @@ pub fn hue(seed: &str) -> f32 {
 }
 
 /// Embedded SVG app logo used across platform surfaces.
-const MARK: &[u8] = include_bytes!("../packaging/icons/zapfast.svg");
+const MARK: &[u8] = include_bytes!("../packaging/icons/wapfast.svg");
 /// The same mark without its rim and shading, which blur below this size.
-const SMALL_MARK: &[u8] = include_bytes!("../packaging/icons/zapfast-small.svg");
+const SMALL_MARK: &[u8] = include_bytes!("../packaging/icons/wapfast-small.svg");
 const SMALL_BELOW: usize = 40;
 
 /// Rasterizes the logo to straight-alpha RGBA.
@@ -1109,7 +1105,7 @@ mod tests {
             r"\\?\C:\cache\photo.jpg",
         ] {
             let uri = super::image_uri_for_platform(path, true);
-            // Mirrors egui_extras' Windows file loader: its first slash
+            // Mirrors the Windows file loader convention: its first slash
             // selects a native path, otherwise it prepends a UNC prefix.
             assert_eq!(uri.strip_prefix("file:///").unwrap(), path);
         }
@@ -1119,31 +1115,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn image_loader_reads_native_paths() {
-        use egui::load::BytesPoll;
-        let dir = std::env::temp_dir().join(format!("zapfast-image-paths-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("猫 photo 100% #1.png");
-        std::fs::write(&path, b"image bytes").unwrap();
-        let ctx = egui::Context::default();
-        egui_extras::install_image_loaders(&ctx);
-        let uri = super::image_uri(&path);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            match ctx.try_load_bytes(&uri).unwrap() {
-                BytesPoll::Ready { bytes, .. } => {
-                    assert_eq!(bytes.as_ref(), b"image bytes");
-                    break;
-                }
-                BytesPoll::Pending { .. } => {
-                    assert!(std::time::Instant::now() < deadline);
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
-            }
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 
     use super::*;
 
@@ -1207,7 +1178,7 @@ mod tests {
         // tray that asks for the themed icon then draws a missing-icon
         // marker (#396).
         let svg = std::str::from_utf8(MARK).expect("the icon is UTF-8");
-        assert!(!svg.contains("<filter"), "packaging/icons/zapfast.svg");
+        assert!(!svg.contains("<filter"), "packaging/icons/wapfast.svg");
     }
 
     #[test]

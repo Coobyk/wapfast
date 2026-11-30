@@ -14,3 +14,7 @@
 /packaging/flatpak/flatpak-cargo-generator.py
 /.flatpak-builder/
 /build-dir/
+winui/**/bin/
+winui/**/obj/
+.vs/
+.shots/

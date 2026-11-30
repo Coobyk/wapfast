@@ -1,19 +1,9 @@
-//! WhatsApp message markup for egui.
+//! WhatsApp message markup parsing.
 //!
 //! `*bold*`, `_italic_`, `~struck~`, `` `mono` ``, fenced blocks, `> `
 //! quotes, `* ` lists, links, phone numbers, email addresses, and named
-//! `@mentions`. Emoji go through [`crate::emoji`].
-
-use std::ops::Range;
-use std::sync::Arc;
-
-use egui::text::LayoutJob;
-use egui::{Color32, FontId, Galley, Pos2, Stroke, TextFormat};
-use fastframe_text::snap_to_pixels;
-
-use crate::bidi;
-use crate::emoji;
-use crate::theme;
+//! `@mentions`. The parser is deliberately renderer-independent: a host UI
+//! maps the returned spans to its own text runs and colours.
 
 /// WhatsApp mention id and display name.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,179 +12,18 @@ pub struct Mention {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Style {
-    pub size: f32,
-    pub color: Color32,
-    pub secondary: Color32,
-    pub link: Color32,
-    pub mention: Color32,
-}
-
-/// Message text prepared for painting.
-pub struct Text {
-    pub galley: Arc<Galley>,
-    placements: Vec<String>,
-    /// Character ranges linked to web addresses.
-    pub links: Vec<(Range<usize>, String)>,
-    /// Whether the message is emoji-only and should use a larger size.
-    pub big: bool,
-    accessible_text: String,
-}
-
-impl Text {
-    /// Emoji sequences represented by placeholder glyphs.
-    pub fn placements(&self) -> &[String] {
-        &self.placements
-    }
-
-    /// Returns the link at a character index.
-    pub fn link_at(&self, character: usize) -> Option<&str> {
-        self.links
-            .iter()
-            .find(|(range, _)| range.contains(&character))
-            .map(|(_, url)| url.as_str())
-    }
-}
-
+/// One styled run of message text.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Span {
-    text: String,
-    bold: bool,
-    italic: bool,
-    strike: bool,
-    mono: bool,
-    link: Option<String>,
-    mention: bool,
-    /// Paints a quoted line's bar and indent.
-    quote: bool,
-}
-
-/// Lays text out within `max_width`.
-pub fn layout(
-    ui: &egui::Ui,
-    text: &str,
-    mentions: &[Mention],
-    style: &Style,
-    max_width: f32,
-) -> Text {
-    let big = emoji::only_emoji(text).is_some_and(|count| count <= 3);
-    let size = if big { style.size * 2.4 } else { style.size };
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = max_width;
-    let mut placements = Vec::new();
-    let mut links = Vec::new();
-    let mut characters = 0;
-    for span in parse(text, mentions) {
-        let font_id = if span.mono {
-            FontId::monospace(size * 0.95)
-        } else if span.bold || span.mention {
-            theme::bold(size)
-        } else {
-            theme::regular(size)
-        };
-        let color = if span.link.is_some() {
-            style.link
-        } else if span.mention {
-            style.mention
-        } else if span.quote && span.text.starts_with('▎') {
-            style.secondary
-        } else {
-            style.color
-        };
-        let format = TextFormat {
-            font_id,
-            color,
-            italics: span.italic,
-            underline: if span.link.is_some() {
-                Stroke::new(1.0, style.link)
-            } else {
-                Stroke::NONE
-            },
-            strikethrough: if span.strike {
-                Stroke::new(1.0, color)
-            } else {
-                Stroke::NONE
-            },
-            ..Default::default()
-        };
-        let before = characters;
-        let after = before + emoji::append(ui, &mut job, &mut placements, &span.text, &format);
-        if let Some(url) = span.link {
-            links.push((before..after, url));
-        }
-        characters = after;
-    }
-    if job.text.is_empty() {
-        job.append(
-            " ",
-            0.0,
-            TextFormat::simple(theme::regular(size), style.color),
-        );
-    }
-    let galley = bidi::layout_job(ui, job);
-    Text {
-        galley,
-        placements,
-        links,
-        big,
-        accessible_text: plain(text, mentions),
-    }
-}
-
-/// Paints laid-out text at `pos`.
-pub fn paint(ui: &egui::Ui, text: &Text, pos: Pos2, fallback: Color32) {
-    ui.painter().galley(pos, text.galley.clone(), fallback);
-    emoji::paint(ui, &text.galley, pos, &text.placements);
-}
-
-/// Paints selectable text. The response must sense clicks and drags. Set
-/// `visible` false for off-screen galleys kept only for selection state.
-pub fn paint_selectable(
-    ui: &egui::Ui,
-    text: &Text,
-    response: &egui::Response,
-    pos: Pos2,
-    fallback: Color32,
-    visible: bool,
-) {
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Label,
-            ui.is_enabled(),
-            &text.accessible_text,
-        )
-    });
-    // egui treats non-overlapping text bounds as separate columns. Incoming
-    // and outgoing bubbles are one transcript even when both contain short
-    // text. Give selection a shared column while keeping every glyph in its
-    // original screen position; layout, hit targets, and link offsets stay put.
-    let mut galley = (*text.galley).clone();
-    let column = ui.clip_rect().x_range();
-    // Both ends on whole physical pixels: egui rounds where it paints the
-    // galley, not this shift, so a fractional offset left every glyph of a
-    // bubble between pixels and blurred it (0.21 px at 133%).
-    let ppp = ui.pixels_per_point();
-    let pos = Pos2::new(snap_to_pixels(pos.x, ppp), pos.y);
-    let offset = pos.x - snap_to_pixels(column.min, ppp);
-    for row in &mut galley.rows {
-        row.pos.x += offset;
-    }
-    galley.rect.min.x = 0.0;
-    galley.rect.max.x = column.span();
-    galley.mesh_bounds = galley.mesh_bounds.translate(egui::vec2(offset, 0.0));
-    let selection_pos = Pos2::new(snap_to_pixels(column.min, ppp), pos.y);
-    egui::text_selection::LabelSelectionState::label_text_selection(
-        ui,
-        response,
-        selection_pos,
-        Arc::new(galley),
-        fallback,
-        egui::Stroke::NONE,
-    );
-    if visible {
-        emoji::paint(ui, &text.galley, pos, &text.placements);
-    }
+pub struct Span {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub mono: bool,
+    pub link: Option<String>,
+    pub mention: bool,
+    /// A quoted line's bar and indent.
+    pub quote: bool,
 }
 
 /// The web addresses in `text`, each once, in reading order, found the way
@@ -229,7 +58,12 @@ pub fn name_mentions(text: &str, mentions: &[Mention]) -> String {
     plain(text, mentions)
 }
 
-fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
+/// Whether the message is emoji-only and small enough to be shown large.
+pub fn big_emoji(text: &str) -> bool {
+    crate::emoji::only_emoji(text).is_some_and(|count| count <= 3)
+}
+
+pub fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut in_block = false;
     let mut first = true;

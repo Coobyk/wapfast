@@ -1,0 +1,124 @@
+<ContentDialog
+    x:Class="WapFast.WinUI.Dialogs.LabelsDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{ThemeResource DefaultContentDialogStyle}"
+    Title="Labels"
+    CloseButtonText="Close">
+
+    <ScrollViewer MaxHeight="560" VerticalScrollBarVisibility="Auto">
+        <StackPanel MinWidth="450">
+            <Border Style="{ThemeResource ZapCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="Create a label" FontWeight="SemiBold" />
+                    <TextBox
+                        x:Name="LabelNameBox"
+                        Margin="0,8,0,0"
+                        PlaceholderText="Label name"
+                        MaxLength="60" />
+                    <TextBlock
+                        Margin="0,10,0,4"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="Color" />
+                    <StackPanel x:Name="ColorSwatchPanel" Orientation="Horizontal" Spacing="2">
+                        <ToggleButton Tag="#00A884" IsChecked="True" Click="OnColorSwatchClick">
+                            <Ellipse Width="20" Height="20" Fill="#00A884" />
+                        </ToggleButton>
+                        <ToggleButton Tag="#3B82F6" Click="OnColorSwatchClick">
+                            <Ellipse Width="20" Height="20" Fill="#3B82F6" />
+                        </ToggleButton>
+                        <ToggleButton Tag="#A855F7" Click="OnColorSwatchClick">
+                            <Ellipse Width="20" Height="20" Fill="#A855F7" />
+                        </ToggleButton>
+                        <ToggleButton Tag="#F59E0B" Click="OnColorSwatchClick">
+                            <Ellipse Width="20" Height="20" Fill="#F59E0B" />
+                        </ToggleButton>
+                        <ToggleButton Tag="#EF4444" Click="OnColorSwatchClick">
+                            <Ellipse Width="20" Height="20" Fill="#EF4444" />
+                        </ToggleButton>
+                        <ToggleButton Tag="#EC4899" Click="OnColorSwatchClick">
+                            <Ellipse Width="20" Height="20" Fill="#EC4899" />
+                        </ToggleButton>
+                        <ToggleButton Tag="#14B8A6" Click="OnColorSwatchClick">
+                            <Ellipse Width="20" Height="20" Fill="#14B8A6" />
+                        </ToggleButton>
+                        <ToggleButton Tag="#64748B" Click="OnColorSwatchClick">
+                            <Ellipse Width="20" Height="20" Fill="#64748B" />
+                        </ToggleButton>
+                    </StackPanel>
+                    <Button
+                        Margin="0,10,0,0"
+                        HorizontalAlignment="Left"
+                        Content="Add"
+                        Click="OnAddLabelClick" />
+                    <TextBlock
+                        x:Name="CreateErrorText"
+                        Margin="0,6,0,0"
+                        FontSize="12"
+                        Foreground="{ThemeResource ZapDangerBrush}"
+                        Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock
+                Margin="0,18,0,8"
+                FontWeight="SemiBold"
+                Text="Existing labels" />
+
+            <ItemsControl x:Name="LabelsList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border
+                            Margin="0,0,0,6"
+                            Padding="8,4"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="7">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox
+                                    IsChecked="{Binding IsAssigned, Mode=TwoWay}"
+                                    Visibility="{Binding AssignVisibility}"
+                                    VerticalAlignment="Center"
+                                    Click="OnAssignLabelClick" />
+                                <Ellipse
+                                    Grid.Column="1"
+                                    Width="14"
+                                    Height="14"
+                                    Fill="{Binding ColorBrush}"
+                                    VerticalAlignment="Center" />
+                                <TextBlock
+                                    Grid.Column="2"
+                                    Text="{Binding Name}"
+                                    VerticalAlignment="Center"
+                                    TextTrimming="CharacterEllipsis" />
+                                <Button
+                                    Grid.Column="3"
+                                    Width="32"
+                                    Height="32"
+                                    Style="{ThemeResource ZapIconButtonStyle}"
+                                    AutomationProperties.Name="Delete label"
+                                    Click="OnDeleteLabelClick">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="12" />
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBlock
+                x:Name="NoLabelsText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="No labels yet"
+                Visibility="Collapsed" />
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

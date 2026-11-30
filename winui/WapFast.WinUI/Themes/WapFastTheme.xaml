@@ -1,0 +1,118 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+            <!-- WapFast tokens (Dark) — accents derive from the Windows system accent
+                 so the app follows the user's personalization like a native app. -->
+            <SolidColorBrush x:Key="ZapAccentBrush" Color="{ThemeResource SystemAccentColor}" />
+            <SolidColorBrush x:Key="ZapAccentHoverBrush" Color="{ThemeResource SystemAccentColorLight1}" />
+            <SolidColorBrush x:Key="ZapAccentSubtleBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.15" />
+            <SolidColorBrush x:Key="ZapOnAccentBrush" Color="#FFFFFF" />
+            <!-- Transparent / Native Mica-aware surfaces -->
+            <SolidColorBrush x:Key="ZapRailBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ZapSidebarBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ZapChatCanvasBrush" Color="#40000000" />
+            <SolidColorBrush x:Key="ZapOutgoingBubbleBrush" Color="{ThemeResource SystemAccentColorDark1}" />
+            <SolidColorBrush x:Key="ZapOutgoingBorderBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.25" />
+            <SolidColorBrush x:Key="ZapIncomingBubbleBrush" Color="#E6363636" />
+            <SolidColorBrush x:Key="ZapBubbleMetaBrush" Color="#A6FFFFFF" />
+            <SolidColorBrush x:Key="ZapReadTickBrush" Color="#53BDEB" />
+            <SolidColorBrush x:Key="ZapDangerBrush" Color="#FF99A4" />
+            <SolidColorBrush x:Key="ZapChipBrush" Color="#14FFFFFF" />
+            <SolidColorBrush x:Key="ZapChipActiveBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.18" />
+            <SolidColorBrush x:Key="ZapQuoteBarBrush" Color="{ThemeResource SystemAccentColor}" />
+            <SolidColorBrush x:Key="ZapQuoteBgBrush" Color="#18FFFFFF" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+
+            <!-- WapFast tokens (Light) — accents derive from the Windows system accent -->
+            <SolidColorBrush x:Key="ZapAccentBrush" Color="{ThemeResource SystemAccentColorDark1}" />
+            <SolidColorBrush x:Key="ZapAccentHoverBrush" Color="{ThemeResource SystemAccentColorDark2}" />
+            <SolidColorBrush x:Key="ZapAccentSubtleBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.12" />
+            <SolidColorBrush x:Key="ZapOnAccentBrush" Color="#FFFFFF" />
+            <!-- Transparent / Native Mica-aware surfaces -->
+            <SolidColorBrush x:Key="ZapRailBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ZapSidebarBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ZapChatCanvasBrush" Color="#45F5F2EC" />
+            <SolidColorBrush x:Key="ZapOutgoingBubbleBrush" Color="{ThemeResource SystemAccentColor}" />
+            <SolidColorBrush x:Key="ZapOutgoingBorderBrush" Color="{ThemeResource SystemAccentColorDark1}" Opacity="0.25" />
+            <SolidColorBrush x:Key="ZapIncomingBubbleBrush" Color="#F5FFFFFF" />
+            <SolidColorBrush x:Key="ZapBubbleMetaBrush" Color="#99000000" />
+            <SolidColorBrush x:Key="ZapReadTickBrush" Color="#0078D4" />
+            <SolidColorBrush x:Key="ZapDangerBrush" Color="#C42B1C" />
+            <SolidColorBrush x:Key="ZapChipBrush" Color="#0D000000" />
+            <SolidColorBrush x:Key="ZapChipActiveBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.14" />
+            <SolidColorBrush x:Key="ZapQuoteBarBrush" Color="{ThemeResource SystemAccentColor}" />
+            <SolidColorBrush x:Key="ZapQuoteBgBrush" Color="#0F000000" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!-- Fluent 2 subtle icon button -->
+    <Style x:Key="ZapIconButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Width" Value="36" />
+        <Setter Property="Height" Value="36" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+
+    <!-- Fluent 2 Settings Card (matches Windows 11 Settings app) -->
+    <Style x:Key="ZapSettingsCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="16,14" />
+    </Style>
+
+    <!-- Alias kept for secondary views -->
+    <Style x:Key="ZapCardStyle" TargetType="Border" BasedOn="{StaticResource ZapSettingsCardStyle}" />
+
+    <!-- Pill button for compact filter chips & actions -->
+    <Style x:Key="ZapChipButtonStyle" TargetType="Button">
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <!-- Stretched, hover-free ListViewItem container for chat message bubbles -->
+    <Style x:Key="ZapMessageListItemStyle" TargetType="ListViewItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListViewItem">
+                    <ContentPresenter
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        Content="{TemplateBinding Content}"
+                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                        ContentTransitions="{TemplateBinding ContentTransitions}" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Native Fluent ListViewItem style for Chat List rows -->
+    <Style x:Key="ZapChatListItemStyle" TargetType="ListViewItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="Margin" Value="6,1" />
+        <Setter Property="MinHeight" Value="64" />
+        <Setter Property="CornerRadius" Value="6" />
+    </Style>
+
+</ResourceDictionary>

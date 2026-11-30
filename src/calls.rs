@@ -10,7 +10,7 @@
 //!
 //! Video is H.264 Annex-B both ways, because that is what the library transports: it never touches
 //! pixels. Capture encodes with the `openh264` encoder the app already links, and the peer's access
-//! units decode back to `egui` images with the `openh264` decoder `crate::video` already uses.
+//! units decode back to RGBA images with the `openh264` decoder `crate::video_codec` already uses.
 //! Frames cross to the UI through [`VideoTick`]; no decode work happens on the UI thread.
 
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use egui::ColorImage;
+use crate::rgba::RgbaImage as ColorImage;
 
 use crate::model::CallDirection;
 use crate::video_rate::{Cadence, Change as RateChange, FrameClock, RateControl, RateShare};
@@ -606,7 +606,7 @@ impl CameraCapture {
         let stopping = Arc::clone(&running);
         let forced = Arc::clone(&keyframe);
         std::thread::Builder::new()
-            .name("zapfast-camera".to_owned())
+            .name("wapfast-camera".to_owned())
             .spawn(move || {
                 let _alive = alive;
                 let controls = CaptureControls {
@@ -1244,7 +1244,7 @@ fn capture_frames(
             }
         }
 
-        let image = crate::video::rgb_image(
+        let image = crate::video_codec::rgb_image(
             luma,
             chroma_u,
             chroma_v,
@@ -1301,7 +1301,7 @@ fn decode_remote(
     diag: Arc<crate::call_diag::CallVideo>,
 ) {
     let spawned = std::thread::Builder::new()
-        .name("zapfast-remote-video".to_owned())
+        .name("wapfast-remote-video".to_owned())
         .spawn(move || {
             use openh264::formats::YUVSource as _;
 
@@ -1378,7 +1378,7 @@ fn decode_remote(
                         orientation as u32 * 90
                     );
                 }
-                let turns = crate::video::orientation_turns(orientation);
+                let turns = crate::video_codec::orientation_turns(orientation);
                 match stream.decoder.decode(&frame.data) {
                     Ok(Some(decoded)) => {
                         let (width, height) = decoded.dimensions();
@@ -1398,7 +1398,7 @@ fn decode_remote(
                         } else {
                             (width, height)
                         };
-                        let image = Arc::new(crate::video::rgb_image(
+                        let image = Arc::new(crate::video_codec::rgb_image(
                             decoded.y(),
                             decoded.u(),
                             decoded.v(),
@@ -1507,7 +1507,7 @@ impl std::fmt::Display for Cancelled {
 
 impl std::error::Error for Cancelled {}
 
-/// Whether ZapFast takes part in group calls: starts them from a group's header or the Calls
+/// Whether WapFast takes part in group calls: starts them from a group's header or the Calls
 /// page, rings for them, answers them, and joins call links.
 ///
 /// On since 0.20, as an experiment: a three-person test carried audio every way and video both
@@ -1557,7 +1557,7 @@ impl Drop for GroupCallsOverride {
 
 /// What the window says when a call link is clicked while group calls are off: the English
 /// catalog key, translated where it is shown.
-pub const CALL_LINKS_OFF: &str = "ZapFast can't join group calls yet: open the link on your phone.";
+pub const CALL_LINKS_OFF: &str = "WapFast can't join group calls yet: open the link on your phone.";
 
 /// What the window says when the call service refused a group call we started with 427: the
 /// English catalog key, which the window translates when the worker hands it over as an error.
@@ -3182,7 +3182,7 @@ impl Call {
     /// Ends a call whose ring lapsed (see [`Call::ring_lapsed`]) as a missed call.
     ///
     /// Left alone, it would hold the account's one call slot for good, and every later offer would
-    /// be refused as busy: the caller hears one ring and the call drops, until ZapFast restarts.
+    /// be refused as busy: the caller hears one ring and the call drops, until WapFast restarts.
     pub fn lapse_ring(&mut self) -> Option<CallUpdate> {
         if self.phase != CallPhase::Incoming {
             return None;

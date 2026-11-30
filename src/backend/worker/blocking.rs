@@ -232,65 +232,6 @@ mod tests {
 
     const PEER: &str = "15550002222@s.whatsapp.net";
 
-    #[test]
-    fn blocked_contact_mapping_never_exposes_a_locked_contact_between_events() {
-        for blocked in [false, true] {
-            let (mut worker, events, _, _) = super::super::receipt_tests::worker();
-            let lid = "200000000000001@lid";
-            worker.archive.ensure_chat(lid, "Private fixture").unwrap();
-            worker.archive.set_locked(lid, true).unwrap();
-            worker.blocklist.ids = Some(if blocked {
-                [lid.into()].into()
-            } else {
-                HashSet::new()
-            });
-
-            let root = tempfile::tempdir().unwrap();
-            let (mut app, incoming) = crate::app::App::headless(
-                crate::paths::AppDirs::under(root.path()),
-                crate::settings::Settings::default(),
-            );
-            crate::demo::populate(&mut app);
-            let mut chat = crate::model::Chat::new(lid.into(), "Private fixture".into());
-            chat.locked = true;
-            app.chats = vec![chat];
-            app.blocklist = worker.blocklist.clone();
-            app.dialog = Some(crate::model::Dialog::ConfirmBlock {
-                chat: lid.into(),
-                blocked: !blocked,
-                from_list: blocked,
-            });
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            worker.learn_lid("200000000000001", "15550002222");
-            // A frame may consume just one event before the next one is queued.
-            for event in events.try_iter() {
-                incoming.send(event).unwrap();
-                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    app.background_frame(ui.ctx());
-                    app.frame_ui(ui);
-                });
-                output.textures_delta.clear();
-                for id in app.blocklist.ids.iter().flatten() {
-                    assert!(
-                        app.chat(id).is_some_and(|chat| chat.locked),
-                        "lost lock for {id}"
-                    );
-                }
-                if let Some(crate::model::Dialog::ConfirmBlock { chat, .. }) = &app.dialog {
-                    assert!(
-                        app.chat(chat).is_some_and(|chat| chat.locked),
-                        "lost confirmation lock"
-                    );
-                }
-            }
-            assert_eq!(app.blocklist.contains(PEER), blocked);
-            assert!(!app.blocklist.contains(lid));
-            assert!(
-                matches!(app.dialog, Some(crate::model::Dialog::ConfirmBlock { chat, .. }) if chat == PEER)
-            );
-        }
-    }
 
     #[test]
     fn blocklist_mapping_publishes_chat_locks_and_ids_together() {

@@ -9,6 +9,12 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 const HEADER: &[u8; 16] = b"SQLite format 3\0";
+// The service name is part of every existing credential's identity. Keep it
+// stable even though the product is now WapFast; only the per-path identity is
+// migrated. If a directory migration cannot complete, opening the unmigrated
+// archive must keep finding exactly the same credential.
+const KEYRING_SERVICE: &str = "rocks.zapfast.ZapFast";
+const LEGACY_KEYRING_SERVICE: &str = KEYRING_SERVICE;
 
 fn plaintext(path: &Path) -> Result<bool> {
     let mut file = match fs::File::open(path) {
@@ -29,7 +35,7 @@ pub(super) fn key_for(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
     fs::create_dir_all(parent)?;
     let store = platform_store()?;
     let entry = store
-        .build("rocks.zapfast.ZapFast", &identity_for(parent)?, None)
+        .build(KEYRING_SERVICE, &identity_for(parent)?, None)
         .map_err(keyring_error)
         .context("The OS keyring could not open ZapFast's archive key")?;
     key_from_entry(path, &entry)
@@ -62,7 +68,7 @@ fn copy_archive_key_in(
         return Ok(());
     }
     let old_entry = store
-        .build("rocks.zapfast.ZapFast", &identity_for(old_parent)?, None)
+        .build(KEYRING_SERVICE, &identity_for(old_parent)?, None)
         .map_err(keyring_error)
         .context("The OS keyring could not open ZapFast's archive key")?;
     let key = match old_entry.get_secret() {
@@ -87,7 +93,7 @@ fn copy_archive_key_in(
         }
     };
     let new_entry = store
-        .build("rocks.zapfast.ZapFast", &identity_for(new_parent)?, None)
+        .build(KEYRING_SERVICE, &identity_for(new_parent)?, None)
         .map_err(keyring_error)
         .context("The OS keyring could not open ZapFast's archive key")?;
     new_entry
@@ -112,7 +118,7 @@ fn copy_archive_key_in(
 /// such as a removed account's. Never call it while the archive exists.
 pub fn forget_archive_key(identity: &str) -> Result<()> {
     let entry = platform_store()?
-        .build("rocks.zapfast.ZapFast", identity, None)
+        .build(KEYRING_SERVICE, identity, None)
         .map_err(keyring_error)?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
@@ -123,6 +129,68 @@ pub fn forget_archive_key(identity: &str) -> Result<()> {
 /// The keyring identity of the archive at `path`, while its folder exists.
 pub fn archive_key_identity(path: &Path) -> Result<String> {
     identity_for(path.parent().context("Archive has no parent directory")?)
+}
+
+/// Reads the key a ZapFast-named directory held for `archive`, before a
+/// product-name directory migration moves it. The identity travels with the
+/// key so the credential can be imported after the move, when the archive's
+/// new canonical path exists. Plaintext archives have no key to move.
+pub fn export_zapfast_archive_key(
+    archive: &Path,
+) -> Result<Option<(String, Zeroizing<[u8; 32]>)>> {
+    if plaintext(archive)? {
+        return Ok(None);
+    }
+    let parent = archive.parent().context("Archive has no parent directory")?;
+    let identity = identity_for(parent)?;
+    let entry = platform_store()?
+        .build(LEGACY_KEYRING_SERVICE, &identity, None)
+        .map_err(keyring_error)
+        .context("The OS keyring could not open ZapFast's archive key")?;
+    match entry.get_secret() {
+        Ok(secret) => {
+            ensure!(
+                secret.len() == 32,
+                "The archive key in the OS keyring is invalid"
+            );
+            let mut key = Zeroizing::new([0; 32]);
+            key.copy_from_slice(&secret);
+            Ok(Some((identity, key)))
+        }
+        // The archive could not be opened in its old home either, so there is
+        // no key to carry. Moving the files still preserves any later recovery.
+        Err(keyring_core::Error::NoEntry) => Ok(None),
+        Err(error) => Err(keyring_error(error))
+            .context("Unlock your OS keyring and restart WapFast"),
+    }
+}
+
+/// Stores a key exported by [`export_zapfast_archive_key`] under WapFast's
+/// keyring service and the archive's new path identity, and reads it back
+/// before the migration is allowed to finish. The ZapFast credential is left
+/// in place: it is small, and removing it is never worth losing the only key.
+pub fn import_zapfast_archive_key(archive: &Path, key: &[u8; 32]) -> Result<()> {
+    let parent = archive.parent().context("Archive has no parent directory")?;
+    let identity = identity_for(parent)?;
+    let entry = platform_store()?
+        .build(KEYRING_SERVICE, &identity, None)
+        .map_err(keyring_error)
+        .context("The OS keyring could not open WapFast's archive key")?;
+    entry
+        .set_secret(key.as_ref())
+        .map_err(keyring_error)
+        .context("Could not save the migrated archive key in the OS keyring")?;
+    let saved = Zeroizing::new(
+        entry
+            .get_secret()
+            .map_err(keyring_error)
+            .context("Could not verify the migrated archive key")?,
+    );
+    ensure!(
+        saved.as_slice() == key.as_ref(),
+        "The OS keyring did not retain the migrated archive key"
+    );
+    Ok(())
 }
 
 fn identity_for(parent: &Path) -> Result<String> {
