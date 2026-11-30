@@ -232,7 +232,6 @@ mod tests {
 
     const PEER: &str = "15550002222@s.whatsapp.net";
 
-
     #[test]
     fn blocklist_mapping_publishes_chat_locks_and_ids_together() {
         let (mut worker, events, _, _) = super::super::receipt_tests::worker();

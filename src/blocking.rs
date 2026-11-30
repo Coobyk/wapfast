@@ -24,8 +24,10 @@ impl Failure {
     }
 }
 
-/// Translate known worker errors at the UI boundary; preserve library errors.
-pub(crate) fn localize_error(locale: crate::i18n::Locale, error: String) -> String {
+/// Translate known worker errors at the interface boundary, as
+/// [`Failure::message`] does for the blocklist's own failures; library
+/// errors pass through unchanged.
+pub fn localize_error(locale: crate::i18n::Locale, error: String) -> String {
     match error.as_str() {
         "Unblock this contact to send messages." => {
             crate::i18n::gettext(locale, "Unblock this contact to send messages.").into_owned()

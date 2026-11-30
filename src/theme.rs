@@ -405,15 +405,16 @@ pub fn parse_color(value: &str) -> Option<Rgb> {
 pub fn mix(from: Rgb, to: Rgb, amount: f32) -> Rgb {
     let amount = amount.clamp(0.0, 1.0);
     std::array::from_fn(|channel| {
-        (f32::from(from[channel]) * (1.0 - amount) + f32::from(to[channel]) * amount).round()
-            as u8
+        (f32::from(from[channel]) * (1.0 - amount) + f32::from(to[channel]) * amount).round() as u8
     })
 }
 
 /// Multiplies each channel by `factor`.
 pub fn scale(color: Rgb, factor: f32) -> Rgb {
     std::array::from_fn(|channel| {
-        (f32::from(color[channel]) * factor).round().clamp(0.0, 255.0) as u8
+        (f32::from(color[channel]) * factor)
+            .round()
+            .clamp(0.0, 255.0) as u8
     })
 }
 
@@ -514,8 +515,8 @@ pub fn parse_palette(text: &str) -> Result<Palette, String> {
     let file: PaletteFile = serde_json::from_str(text).map_err(|error| error.to_string())?;
     let mut palette = file.base.palette();
     for (name, value) in &file.colors {
-        let color = parse_color(value)
-            .ok_or_else(|| format!("{name}: expected #RRGGBB or #RRGGBBAA"))?;
+        let color =
+            parse_color(value).ok_or_else(|| format!("{name}: expected #RRGGBB or #RRGGBBAA"))?;
         if !palette.set(name, color) {
             return Err(format!("unknown color: {name}"));
         }
@@ -650,8 +651,9 @@ where
             }
             Ok(rgb)
         }
-        serde_json::Value::String(text) => parse_color(&text)
-            .ok_or_else(|| D::Error::custom("expected #RRGGBB or #RRGGBBAA")),
+        serde_json::Value::String(text) => {
+            parse_color(&text).ok_or_else(|| D::Error::custom("expected #RRGGBB or #RRGGBBAA"))
+        }
         _ => Err(D::Error::custom("expected an RGB array or hex colour")),
     }
 }
@@ -665,7 +667,11 @@ mod tests {
         for preset in Preset::ALL {
             let palette = preset.palette();
             for own in [false, true] {
-                let fill = if own { palette.bubble_out } else { palette.bubble_in };
+                let fill = if own {
+                    palette.bubble_out
+                } else {
+                    palette.bubble_in
+                };
                 let bubble = palette.on_bubble(own);
                 let target = 4.5_f32.min(contrast(bubble.text, fill) - 0.01);
                 assert!(
@@ -682,7 +688,11 @@ mod tests {
         let themes: Vec<_> = presets().collect();
         assert_eq!(themes.len(), Preset::ALL.len());
         assert_eq!(themes[0].display_name(), "WapFast Dark");
-        assert!(themes.windows(2).all(|pair| pair[0].palette != pair[1].palette));
+        assert!(
+            themes
+                .windows(2)
+                .all(|pair| pair[0].palette != pair[1].palette)
+        );
     }
 
     #[test]

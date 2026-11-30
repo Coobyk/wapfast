@@ -202,8 +202,8 @@ mod tests {
         let blue = preview(2048, 1, &pixels([0, 0, 255, 0])).unwrap();
         let black = preview(2048, 1, &pixels([0, 0, 0, 0])).unwrap();
         assert_eq!(blue.pixels, black.pixels);
-        for pixel in blue.pixels.chunks_exact(4) {
-            let [red, green, blue, alpha] = [pixel[0], pixel[1], pixel[2], pixel[3]];
+        let (pixels, _) = blue.pixels.as_chunks::<4>();
+        for &[red, green, blue, alpha] in pixels {
             assert_eq!(red, alpha);
             assert_eq!((green, blue), (0, 0));
             assert!((100..=155).contains(&alpha));

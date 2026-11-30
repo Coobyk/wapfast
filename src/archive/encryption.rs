@@ -135,13 +135,13 @@ pub fn archive_key_identity(path: &Path) -> Result<String> {
 /// product-name directory migration moves it. The identity travels with the
 /// key so the credential can be imported after the move, when the archive's
 /// new canonical path exists. Plaintext archives have no key to move.
-pub fn export_zapfast_archive_key(
-    archive: &Path,
-) -> Result<Option<(String, Zeroizing<[u8; 32]>)>> {
+pub fn export_zapfast_archive_key(archive: &Path) -> Result<Option<(String, Zeroizing<[u8; 32]>)>> {
     if plaintext(archive)? {
         return Ok(None);
     }
-    let parent = archive.parent().context("Archive has no parent directory")?;
+    let parent = archive
+        .parent()
+        .context("Archive has no parent directory")?;
     let identity = identity_for(parent)?;
     let entry = platform_store()?
         .build(LEGACY_KEYRING_SERVICE, &identity, None)
@@ -160,8 +160,9 @@ pub fn export_zapfast_archive_key(
         // The archive could not be opened in its old home either, so there is
         // no key to carry. Moving the files still preserves any later recovery.
         Err(keyring_core::Error::NoEntry) => Ok(None),
-        Err(error) => Err(keyring_error(error))
-            .context("Unlock your OS keyring and restart WapFast"),
+        Err(error) => {
+            Err(keyring_error(error)).context("Unlock your OS keyring and restart WapFast")
+        }
     }
 }
 
@@ -170,7 +171,9 @@ pub fn export_zapfast_archive_key(
 /// before the migration is allowed to finish. The ZapFast credential is left
 /// in place: it is small, and removing it is never worth losing the only key.
 pub fn import_zapfast_archive_key(archive: &Path, key: &[u8; 32]) -> Result<()> {
-    let parent = archive.parent().context("Archive has no parent directory")?;
+    let parent = archive
+        .parent()
+        .context("Archive has no parent directory")?;
     let identity = identity_for(parent)?;
     let entry = platform_store()?
         .build(KEYRING_SERVICE, &identity, None)

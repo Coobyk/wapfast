@@ -72,7 +72,6 @@ fn attempts(path: &Path) -> Vec<Attempt<'_>> {
     attempts
 }
 
-
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux {
     use std::path::Path;
@@ -196,7 +195,6 @@ mod tests {
             "file:///home/Jos%C3%A9%20%CE%A9/a%23b%25c.log"
         );
     }
-
 
     /// A launcher's exit status decides: a failure is reported, a success
     /// or one still running after the grace period counts as opened.

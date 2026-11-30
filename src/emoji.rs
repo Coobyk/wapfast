@@ -128,7 +128,8 @@ mod tests {
 
     #[test]
     fn joined_and_keycap_sequences_are_emoji() {
-        for sequence in ["🇩🇪", "👍🏽", "👨‍👩‍👧", "#️⃣", "🏳️‍🌈"] {
+        for sequence in ["🇩🇪", "👍🏽", "👨‍👩‍👧", "#️⃣", "🏳️‍🌈"]
+        {
             assert!(is_emoji(sequence), "{sequence}");
         }
     }

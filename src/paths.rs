@@ -518,7 +518,9 @@ fn migrate_product_directory(
                 // `to` did not exist when this migration began, so a partial
                 // copy there is ours to remove. The source is never removed
                 // unless verification completed.
-                if to.exists() && let Err(error) = std::fs::remove_dir_all(to) {
+                if to.exists()
+                    && let Err(error) = std::fs::remove_dir_all(to)
+                {
                     log::warn!(
                         "could not remove the incomplete migrated directory {}: {error}",
                         to.display()
@@ -579,7 +581,10 @@ fn verify_directory(from: &Path, to: &Path) -> std::io::Result<()> {
         if !same_file_contents(&from.join(&relative), &to.join(&relative))? {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("copied file {} does not match its source", relative.display()),
+                format!(
+                    "copied file {} does not match its source",
+                    relative.display()
+                ),
             ));
         }
     }
@@ -643,9 +648,7 @@ fn same_file_contents(first: &Path, second: &Path) -> std::io::Result<bool> {
     loop {
         let first_read = fill(&mut first, &mut first_buffer)?;
         let second_read = fill(&mut second, &mut second_buffer)?;
-        if first_read != second_read
-            || first_buffer[..first_read] != second_buffer[..second_read]
-        {
+        if first_read != second_read || first_buffer[..first_read] != second_buffer[..second_read] {
             return Ok(false);
         }
         if first_read == 0 {
@@ -715,19 +718,22 @@ fn migrate_state_directory(from: &Path, to: &Path) -> std::io::Result<()> {
     let source_left_by_copy = from.exists();
     if let Err(error) = import_archive_keys(to, &keys) {
         if source_left_by_copy {
-            if to.exists() && let Err(remove) = std::fs::remove_dir_all(to) {
+            if to.exists()
+                && let Err(remove) = std::fs::remove_dir_all(to)
+            {
                 log::warn!(
                     "could not remove the incomplete migrated state directory {}: {remove}",
                     to.display()
                 );
             }
-        } else if to.exists() && !from.exists() {
-            if let Err(rename) = std::fs::rename(to, from) {
-                log::error!(
-                    "could not put the unmigrated state directory back at {}: {rename}",
-                    from.display()
-                );
-            }
+        } else if to.exists()
+            && !from.exists()
+            && let Err(rename) = std::fs::rename(to, from)
+        {
+            log::error!(
+                "could not put the unmigrated state directory back at {}: {rename}",
+                from.display()
+            );
         }
         return Err(error);
     }

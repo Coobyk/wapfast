@@ -69,12 +69,13 @@ pub fn staging_folders() -> std::collections::BTreeSet<std::path::PathBuf> {
         let is_staging = std::iter::once(CONFIG.slug)
             .chain(CONFIG.legacy_names.iter().copied())
             .any(|slug| {
-                name.strip_prefix(&format!(".{slug}-update-")).is_some_and(|suffix| {
-                    suffix.len() == 16
-                        && suffix
-                            .bytes()
-                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                })
+                name.strip_prefix(&format!(".{slug}-update-"))
+                    .is_some_and(|suffix| {
+                        suffix.len() == 16
+                            && suffix
+                                .bytes()
+                                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                    })
             });
         if is_staging && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             folders.insert(entry.path());
@@ -98,8 +99,12 @@ pub fn staging_folders() -> std::collections::BTreeSet<std::path::PathBuf> {
 /// `zf_update_intercept`, before the interface loads any XAML or WinUI
 /// dependency.
 pub fn supplement_staging(before: &std::collections::BTreeSet<std::path::PathBuf>) {
-    let Ok(executable) = std::env::current_exe() else { return };
-    let Some(install) = executable.parent() else { return };
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let Some(install) = executable.parent() else {
+        return;
+    };
     for folder in staging_folders().difference(before) {
         for name in ["wapfast.runtimeconfig.json", "wapfast.deps.json"] {
             let source = install.join(name);

@@ -53,8 +53,8 @@ fn animation_json(path: &Path) -> Option<String> {
 }
 
 /// Rasterize at most `requested` frames. One requested frame is the poster;
-/// the shared animation cache only requests the rest during actual playback.
-pub(crate) fn decode(path: &Path, requested: usize) -> Option<Vec<(ColorImage, Duration)>> {
+/// the host's animation cache only requests the rest during actual playback.
+pub fn decode(path: &Path, requested: usize) -> Option<Vec<(ColorImage, Duration)>> {
     if requested == 0 {
         return None;
     }

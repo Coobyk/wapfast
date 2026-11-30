@@ -15,15 +15,16 @@ use crate::model::{
 };
 use crate::paths::AccountDirs;
 
-pub(crate) mod file_picker;
+pub mod file_picker;
 pub(crate) mod picture_edit;
 
-// Re-exported so the picker can detect pasted Signal pack links.
 mod read_sync;
 pub(crate) mod sticker_import;
 mod sticker_maker;
 pub(crate) mod sticker_store;
 mod worker;
+// Re-exported so the host's picker can detect pasted Signal pack links.
+pub use sticker_import::looks_like_signal_url;
 pub use worker::{PINNED_CHATS, PLUS_PINNED_CHATS, host_owned_presence};
 
 /// Result of a deletion request, without protocol errors crossing the bridge.
@@ -1768,9 +1769,11 @@ pub enum Unsent {
 /// The host interface attaches one thread-safe callback. The backend never
 /// knows whether that callback repaints a window, posts to a queue, or
 /// signals an FFI consumer.
+type WakeCallback = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+
 #[derive(Clone, Default)]
 pub struct Waker {
-    callback: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
+    callback: WakeCallback,
 }
 
 impl Waker {
@@ -1816,12 +1819,6 @@ pub struct Backend {
     events: std::sync::mpsc::Receiver<Event>,
     thread: Option<std::thread::JoinHandle<()>>,
     offline: bool,
-    #[cfg(any(test, feature = "demo"))]
-    demo_commands: Option<std::sync::Mutex<Vec<Command>>>,
-    #[cfg(any(test, feature = "demo"))]
-    demo_events: Option<std::sync::mpsc::Sender<Event>>,
-    #[cfg(any(test, feature = "demo"))]
-    demo_waker: Waker,
 }
 
 impl Backend {
@@ -1854,16 +1851,10 @@ impl Backend {
             events: event_rx,
             thread: Some(thread),
             offline: false,
-            #[cfg(any(test, feature = "demo"))]
-            demo_commands: None,
-            #[cfg(any(test, feature = "demo"))]
-            demo_events: None,
-            #[cfg(any(test, feature = "demo"))]
-            demo_waker: Waker::default(),
         }
     }
 
-    /// Creates a disconnected backend and event sender for demos and tests.
+    /// Creates a disconnected backend and event sender for tests.
     pub fn detached() -> (Self, std::sync::mpsc::Sender<Event>) {
         let (command_tx, _command_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = std::sync::mpsc::channel();
@@ -1874,45 +1865,9 @@ impl Backend {
                 events: event_rx,
                 thread: None,
                 offline: true,
-                #[cfg(any(test, feature = "demo"))]
-                demo_commands: None,
-                #[cfg(any(test, feature = "demo"))]
-                demo_events: Some(event_tx.clone()),
-                #[cfg(any(test, feature = "demo"))]
-                demo_waker: Waker::default(),
             },
             event_tx,
         )
-    }
-
-    /// A detached backend whose startup permit the test can watch.
-    #[cfg(test)]
-    pub(crate) fn detached_with_startup() -> (Self, tokio::sync::oneshot::Receiver<()>) {
-        let (mut backend, _) = Self::detached();
-        let (startup, started) = tokio::sync::oneshot::channel();
-        backend.startup = Some(startup);
-        (backend, started)
-    }
-
-    /// Records commands without a runtime or network connection.
-    #[cfg(test)]
-    pub(crate) fn recording() -> (Self, mpsc::UnboundedReceiver<Command>) {
-        let (backend, inbox, _) = Self::recording_with_events();
-        (backend, inbox)
-    }
-
-    /// Records commands and lets a test deliver events.
-    #[cfg(test)]
-    pub(crate) fn recording_with_events() -> (
-        Self,
-        mpsc::UnboundedReceiver<Command>,
-        std::sync::mpsc::Sender<Event>,
-    ) {
-        let (mut backend, events) = Self::detached();
-        let (commands, inbox) = mpsc::unbounded_channel();
-        backend.commands = commands;
-        backend.offline = false;
-        (backend, inbox, events)
     }
 
     /// Disables commands except shutdown.
@@ -1924,74 +1879,12 @@ impl Backend {
         self.offline
     }
 
-    /// Queue runtime work, or handle local preview work in an offline demo.
+    /// Queue runtime work. An offline backend drops everything but shutdown.
     pub fn send(&self, command: Command) {
         if self.offline && !matches!(command, Command::Shutdown) {
-            #[cfg(any(test, feature = "demo"))]
-            if let Command::PreparePicturePreview {
-                target,
-                width,
-                height,
-                rgba,
-            } = &command
-                && let Some(events) = &self.demo_events
-            {
-                let (target, width, height, rgba) = (*target, *width, *height, Arc::clone(rgba));
-                let events = events.clone();
-                let waker = self.demo_waker.clone();
-                // Offline demos use the same command/event boundary, without a WhatsApp runtime.
-                std::thread::Builder::new()
-                    .name("demo-picture-preview".into())
-                    .spawn(move || {
-                        let image = picture_edit::preview(width, height, &rgba);
-                        let _ = events.send(Event::PicturePreviewReady { target, image });
-                        waker.wake();
-                    })
-                    .ok();
-                return;
-            }
-            #[cfg(any(test, feature = "demo"))]
-            if let Some(commands) = &self.demo_commands {
-                commands
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .push(command);
-            }
             return;
         }
         let _ = self.commands.send(command);
-    }
-
-    /// Wake an offline demo when its local preview worker finishes.
-    #[cfg(any(test, feature = "demo"))]
-    pub(crate) fn attach_demo_window(&self, callback: Arc<dyn Fn() + Send + Sync>) {
-        self.demo_waker.attach_callback(callback);
-    }
-
-    /// Captures real UI commands for an offline demo's local responder.
-    #[cfg(any(test, feature = "demo"))]
-    pub(crate) fn record_demo_commands(&mut self) {
-        assert!(self.offline && self.thread.is_none());
-        self.demo_commands = Some(Default::default());
-    }
-
-    #[cfg(any(test, feature = "demo"))]
-    pub(crate) fn take_demo_commands(&self) -> Vec<Command> {
-        self.demo_commands
-            .as_ref()
-            .map_or_else(Vec::new, |commands| {
-                std::mem::take(&mut *commands.lock().unwrap_or_else(|p| p.into_inner()))
-            })
-    }
-
-    /// Delivers `event` to the window as the worker would, for an offline
-    /// demo playing the other side of a call.
-    #[cfg(any(test, feature = "demo"))]
-    pub(crate) fn deliver_demo_event(&self, event: Event) {
-        if let Some(events) = &self.demo_events {
-            let _ = events.send(event);
-            self.demo_waker.wake();
-        }
     }
 
     pub fn poll(&self) -> Vec<Event> {

@@ -98,6 +98,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      # Hosted runners ship a preinstalled Rust that rustup patches in place;
+      # the toolchain action's target install can silently no-op there, so
+      # add the target explicitly (cheap no-op when already present).
+      - name: Ensure the Rust target is installed
+        run: rustup target add ${{ matrix.target }}
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"

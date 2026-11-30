@@ -8081,7 +8081,8 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    let mut dialog = crate::backend::file_picker::FileDialog::new().set_title("Save album");
+                    let mut dialog =
+                        crate::backend::file_picker::FileDialog::new().set_title("Save album");
                     if let Some(downloads) = directories::UserDirs::new()
                         .and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
                     {

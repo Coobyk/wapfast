@@ -1115,7 +1115,6 @@ mod tests {
         );
     }
 
-
     use super::*;
 
     #[test]

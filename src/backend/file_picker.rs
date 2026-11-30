@@ -35,7 +35,9 @@ static HANDLER: RwLock<Option<Handler>> = RwLock::new(None);
 /// Installs the process-wide picker handler. Passing `None` restores the
 /// cancelled-by-default behavior used by tests and headless consumers.
 pub fn set_handler(handler: Option<Handler>) {
-    *HANDLER.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = handler;
+    *HANDLER
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = handler;
 }
 
 /// Builder matching the worker's file-dialog needs without naming a
@@ -61,7 +63,10 @@ impl FileDialog {
     pub fn add_filter(mut self, name: impl Into<String>, extensions: &[&str]) -> Self {
         self.filters.push((
             name.into(),
-            extensions.iter().map(|extension| (*extension).to_owned()).collect(),
+            extensions
+                .iter()
+                .map(|extension| (*extension).to_owned())
+                .collect(),
         ));
         self
     }

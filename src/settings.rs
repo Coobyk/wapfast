@@ -408,7 +408,6 @@ pub struct WindowGeometry {
     pub maximized: bool,
 }
 
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -643,17 +642,6 @@ impl Settings {
     /// The wallpaper colour for `palette`, with Theme resolved against it.
     pub fn wallpaper_background(&self, palette: &crate::theme::Palette) -> [u8; 3] {
         self.wallpaper_color_for(palette.dark).resolve(palette)
-    }
-
-    pub(crate) fn cached_palette(&self) -> Option<crate::theme::Palette> {
-        let theme = if self.custom_theme.is_some() {
-            self.custom_theme_cache.as_ref()
-        } else if self.theme == ThemeChoice::System {
-            self.system_theme_cache.as_ref()
-        } else {
-            None
-        };
-        theme.map(|theme| theme.palette)
     }
 
     /// Returns the user key, built-in key, or `None`.
@@ -1107,25 +1095,16 @@ mod tests {
         // Files written before the window was remembered open with the
         // default size.
         let settings = Settings::default();
-        assert_eq!(
-            settings.window_geometry(),
-            WindowGeometry::default()
-        );
+        assert_eq!(settings.window_geometry(), WindowGeometry::default());
         let older: Settings = serde_json::from_str(r#"{"zoom":1.25}"#).unwrap();
-        assert_eq!(
-            older.window_geometry(),
-            WindowGeometry::default()
-        );
+        assert_eq!(older.window_geometry(), WindowGeometry::default());
         // Half a size or position is no size or position.
         let half = Settings {
             window_width: Some(1280.0),
             window_x: Some(100.0),
             ..Settings::default()
         };
-        assert_eq!(
-            half.window_geometry(),
-            WindowGeometry::default()
-        );
+        assert_eq!(half.window_geometry(), WindowGeometry::default());
     }
 
     /// The geometry fastframe-shell remembers lands in the settings' own
@@ -1323,10 +1302,7 @@ mod tests {
             dark_wallpaper_color: WallpaperColor::Nordic,
             ..Settings::default()
         };
-        assert_eq!(
-            chosen.wallpaper_background(&custom),
-            [15, 36, 36]
-        );
+        assert_eq!(chosen.wallpaper_background(&custom), [15, 36, 36]);
         assert_eq!(chosen.wallpaper_background(&light), light.chat);
     }
 

@@ -365,21 +365,6 @@ impl Player {
         }
     }
 
-    /// Holds a paused clip of `message`, without a sound device.
-    #[cfg(any(test, feature = "demo"))]
-    pub fn hold_paused(&mut self, message: &str) {
-        let samples = Arc::new(vec![0.0; 48_000 * 4]);
-        self.loaded = Some(Loaded {
-            message: message.to_owned(),
-            buffer: samples.clone(),
-            samples,
-            factor: 1.0,
-            base: Duration::from_secs(1),
-            paused: true,
-            done: false,
-        });
-    }
-
     /// Takes the message whose clip just played to its end, once. The app uses
     /// it to carry on with the next unplayed voice message.
     pub fn take_finished(&mut self) -> Option<String> {
@@ -680,9 +665,9 @@ impl Recorder {
     }
 
     /// Records a synthetic voice instead of the microphone, at the pace a
-    /// real take would, for offline demos: the waveform grows while it runs
-    /// and sending it yields that many seconds of a speech-like tone.
-    #[cfg(any(test, feature = "demo"))]
+    /// real take would, for tests: the waveform grows while it runs and
+    /// finishing it yields that many seconds of a speech-like tone.
+    #[cfg(test)]
     pub fn simulated(waker: Waker) -> Self {
         Self::spawn(waker, rehearse)
     }
@@ -726,36 +711,6 @@ impl Recorder {
         }
     }
 
-    /// Simulated recorder for demos and tests.
-    #[cfg(any(test, feature = "demo"))]
-    pub fn rehearsal() -> Self {
-        let levels: Vec<f32> = (0..90)
-            .map(|index| 0.05 + 0.2 * ((index as f32 * 0.6).sin().abs()))
-            .collect();
-        let live = Live {
-            levels: Mutex::new(levels),
-            began: Instant::now()
-                .checked_sub(Duration::from_millis(4_500))
-                .map(std::sync::OnceLock::from)
-                .unwrap_or_default(),
-        };
-        Self {
-            stop: Arc::new(AtomicBool::new(true)),
-            live: Arc::new(live),
-            stepped: Default::default(),
-            outcome: Default::default(),
-            thread: None,
-        }
-    }
-
-    /// Creates a completed synthetic recording without opening an audio device.
-    #[cfg(test)]
-    pub(crate) fn recorded_fixture(samples: Vec<f32>) -> Self {
-        let recorder = Self::rehearsal();
-        *recorder.outcome.lock().unwrap_or_else(|p| p.into_inner()) = Some(Ok(samples));
-        recorder
-    }
-
     /// How long the take has recorded sound: zero while the microphone
     /// wakes.
     pub fn elapsed(&self) -> Duration {
@@ -774,11 +729,6 @@ impl Recorder {
     /// `stepped`: the window then draws them on its stepped schedule.
     pub fn set_stepped(&self, stepped: bool) {
         self.stepped.store(stepped, Ordering::Relaxed);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_stepped(&self) -> bool {
-        self.stepped.load(Ordering::Relaxed)
     }
 
     pub fn levels(&self) -> Vec<f32> {
@@ -823,7 +773,7 @@ impl Drop for Recorder {
 }
 
 /// A speech-like tone for [`Recorder::simulated`], one level per 50 ms.
-#[cfg(any(test, feature = "demo"))]
+#[cfg(test)]
 fn rehearse(stop: &AtomicBool, live: &Live, wake: &dyn Fn()) -> Result<Vec<f32>, String> {
     live.begin();
     let segment = voice::RATE as usize / 20;
