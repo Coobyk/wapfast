@@ -43,6 +43,79 @@ pub fn updater() -> anyhow::Result<Updater> {
     Ok(Updater::new(CONFIG, ReqwestTransport::new(builder)?))
 }
 
+/// The staging folders beside the installation's folder, by name.
+///
+/// fastframe-update stages every download in a fresh
+/// `.<slug>-update-<16 hex digits>` folder next to the install folder, and
+/// keeps the exact layout private. The only way to tell which folder a
+/// download created is to diff the folder list around it.
+pub fn staging_folders() -> std::collections::BTreeSet<std::path::PathBuf> {
+    let mut folders = std::collections::BTreeSet::new();
+    let Ok(executable) = std::env::current_exe() else {
+        return folders;
+    };
+    let Some(install) = executable.parent() else {
+        return folders;
+    };
+    let Some(parent) = install.parent() else {
+        return folders;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return folders;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let is_staging = std::iter::once(CONFIG.slug)
+            .chain(CONFIG.legacy_names.iter().copied())
+            .any(|slug| {
+                name.strip_prefix(&format!(".{slug}-update-")).is_some_and(|suffix| {
+                    suffix.len() == 16
+                        && suffix
+                            .bytes()
+                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                })
+            });
+        if is_staging && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            folders.insert(entry.path());
+        }
+    }
+    folders
+}
+
+/// Copies the files the update helper's copy of the app needs to start
+/// into the staging folder a download just created.
+///
+/// The handoff copies the running executable into the staging folder as
+/// `helper.exe` plus every `.dll` beside it (fastframe-update
+/// `helper::copy_libraries`), then starts it as the update helper. WapFast's
+/// executable is a .NET apphost: it cannot even reach the managed entry
+/// point without `wapfast.runtimeconfig.json` beside it, which is not a
+/// `.dll` and so never comes along. The copy under `helper.exe`'s own name
+/// covers hosts that resolve the runtime configuration from the executable
+/// name instead of the embedded library name; the files are a few
+/// kilobytes. Nothing else is needed: the helper exits inside
+/// `zf_update_intercept`, before the interface loads any XAML or WinUI
+/// dependency.
+pub fn supplement_staging(before: &std::collections::BTreeSet<std::path::PathBuf>) {
+    let Ok(executable) = std::env::current_exe() else { return };
+    let Some(install) = executable.parent() else { return };
+    for folder in staging_folders().difference(before) {
+        for name in ["wapfast.runtimeconfig.json", "wapfast.deps.json"] {
+            let source = install.join(name);
+            if !source.is_file() {
+                continue;
+            }
+            let helper_named = name.replace("wapfast.", "helper.");
+            for alias in [name, helper_named.as_str()] {
+                if let Err(error) = std::fs::copy(&source, folder.join(alias)) {
+                    log::warn!("could not copy {name} into the update staging folder: {error}");
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

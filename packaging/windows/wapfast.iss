@@ -1,15 +1,18 @@
-﻿; No longer shipped: releases after 0.20.1 ship only the Windows Installer
-; package (wapfast.wxs), which takes over a copy this script installed.
-; test-installer.ps1 still builds it to make such a copy to take over.
+﻿; Windows installer built from the publish output with Inno Setup 6.3 or
+; newer:
 ;
-; Windows installer built from a release binary with Inno Setup 6.3 or newer:
-;
-;   iscc /DVersion=0.1.0 /DArch=x86_64 /DBinary=...\wapfast.exe ^
+;   iscc /DVersion=0.1.0 /DArch=x86_64 /DPublishDir=...\publish ^
 ;        /DOutputDir=dist packaging\windows\wapfast.iss
 ;
-; Arch matches the Rust target: x86_64 or aarch64. Installation uses the
-; current user's Programs folder and does not need administrator rights.
-; Updates close a running copy before replacing it.
+; PublishDir is the dotnet publish output: wapfast.exe with its managed and
+; native libraries, the Windows App SDK runtime, assets and locale
+; resources, which this installs as one tree. Arch matches the Rust target:
+; x86_64 or aarch64. Installation uses the current user's Programs folder
+; and does not need administrator rights. Updates close a running copy
+; before replacing it. Releases ship this as the first-install companion of
+; the Windows Installer package (wapfast.wxs): the updater prefers the MSI,
+; and this setup program is the fallback download it asks for by name
+; (<slug>-v<version>-<arch>-pc-windows-msvc-setup.exe).
 
 #ifndef Version
   #error Version must be defined on the ISCC command line
@@ -20,8 +23,8 @@
 #ifndef NumericVersion
   #define NumericVersion Version
 #endif
-#ifndef Binary
-  #error Binary must be defined on the ISCC command line
+#ifndef PublishDir
+  #error PublishDir must be defined on the ISCC command line
 #endif
 #ifndef OutputDir
   #error OutputDir must be defined on the ISCC command line
@@ -69,12 +72,11 @@ VersionInfoVersion={#NumericVersion}.0
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [Files]
-Source: "{#Binary}"; DestDir: "{app}"; Flags: ignoreversion
-; Updaters up to 0.16.5 relaunch the executable they were started from, so an
-; update begun as fastsapp.exe needs that file to come back (as Spotifast's
-; #582). The app deletes the copy once it starts as wapfast.exe with no update
-; running, and later updaters relaunch wapfast.exe themselves.
-Source: "{#Binary}"; DestDir: "{app}"; DestName: "fastsapp.exe"; Flags: ignoreversion
+; The publish tree: the executable, its managed and native libraries, the
+; Windows App SDK runtime, assets and locale resources, in their own folders.
+; Upgrades replace it wholesale, so files an older version shipped and the
+; new one does not are removed rather than left beside the new program.
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -83,9 +85,12 @@ Source: "wapfast-installer.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; AppId keeps upgrades in the existing installation directory. Remove the
-; previous shortcuts; fastsapp.exe is kept above for older updaters.
+; previous shortcuts. No fastsapp.exe shim is installed: no updater of the
+; egui era knows this program, and a copy under that name would only ever be
+; mistaken for the old application.
 Type: files; Name: "{autoprograms}\FastsApp.lnk"
 Type: files; Name: "{autodesktop}\FastsApp.lnk"
+Type: files; Name: "{app}\fastsapp.exe"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; AppUserModelID: "me.paolino.wapfast"

@@ -441,11 +441,15 @@ public sealed class VoiceRecordingDto
 
 public sealed class UpdateStatusDto
 {
-    public string State { get; set; } = "idle"; // idle|checking|up_to_date|available|downloading|ready|error
+    public string State { get; set; } = "idle"; // idle|checking|up_to_date|available|downloading|ready|installing|error
     public string? LatestVersion { get; set; }
     public string? ReleaseNotes { get; set; }
     public string? Error { get; set; }
     public byte? DownloadPercent { get; set; }
+    /// <summary>Why this copy cannot install the release it found, when it cannot.</summary>
+    public string? Unsupported { get; set; }
+    /// <summary>The release page, for copies that must download their update by hand.</summary>
+    public string? Url { get; set; }
 }
 
 public sealed class FfiEventEnvelope

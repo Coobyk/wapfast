@@ -57,6 +57,22 @@ public static class NativeCore
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void zf_free_string(nint ptr);
 
+    /// <summary>
+    /// Runs fastframe-update's launch interception and answers JSON:
+    /// { "arguments": [...], "receipt": bool, "error": string|null, "failure": string|null }.
+    /// When this process was started as the update helper the call never returns.
+    /// Must be the first native call the process makes, before zf_init.
+    /// </summary>
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint zf_update_intercept();
+
+    /// <summary>
+    /// Acknowledges the update receipt a relaunched app carries, telling the
+    /// waiting helper the update started. A no-op without a receipt.
+    /// </summary>
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void zf_update_acknowledge_receipt();
+
     public static string? ConsumeUtf8(nint ptr)
     {
         if (ptr == nint.Zero) return null;

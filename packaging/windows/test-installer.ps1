@@ -38,8 +38,8 @@ function Payload($version) {
 function Inno($version, $arguments) {
   $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
   if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-  $binary = Join-Path (Payload "inno-$version") "wapfast.exe"
-  & $iscc /Q "/DVersion=$version" /DArch=x86_64 "/DBinary=$binary" `
+  $publish = Payload "inno-$version"
+  & $iscc /Q "/DVersion=$version" /DArch=x86_64 "/DPublishDir=$publish" `
     "/DOutputDir=$root" packaging\windows\wapfast.iss
   if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
   $setup = Join-Path $root "wapfast-v$version-x86_64-pc-windows-msvc-setup.exe"
@@ -84,7 +84,7 @@ Inno "0.18.0" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /TASKS=desk
 Check (Test-Path (Join-Path $defaultFolder "unins000.exe")) "Inno installs its uninstaller"
 Check (Test-Path $innoKey) "Inno registers in Settings > Apps"
 Check (Test-Path $desktop) "Inno makes the desktop shortcut"
-Check (Test-Path (Join-Path $defaultFolder "fastsapp.exe")) "Inno keeps the copy for old updaters"
+Check (-not (Test-Path (Join-Path $defaultFolder "fastsapp.exe"))) "Inno no longer installs a copy for old updaters"
 
 # 2. The MSI, run the way the updater runs it.
 $v1 = Msi "0.18.1"

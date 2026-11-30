@@ -21,6 +21,13 @@
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>$(NoWarn);CS0067;CS1998</NoWarn>
+    <!-- The version the installer packages and the updater compares. Keep
+         it in step with the Rust core's Cargo.toml: the release workflow
+         refuses a tag that does not match. -->
+    <Version>0.22.0</Version>
+    <!-- Program.Main is ours, not the XAML compiler's: the update helper
+         must run before the framework application object exists. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

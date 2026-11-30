@@ -325,17 +325,30 @@ public sealed partial class SettingsView : UserControl
         {
             "checking" => "Checking for updates…",
             "up_to_date" => "WapFast is up to date.",
+            "available" when update.Unsupported is { Length: > 0 } unsupported
+                => $"Version {update.LatestVersion ?? "unknown"} is available. {unsupported}",
             "available" => $"Version {update.LatestVersion ?? "unknown"} is available.",
             "downloading" => $"Downloading update… {update.DownloadPercent ?? 0}%",
             "ready" => "The update is ready to install.",
+            "installing" => "Installing the update…",
             "error" => $"Update failed: {update.Error ?? "unknown error"}",
             _ => "Check whether a newer WapFast release is available.",
         };
-        CheckUpdatesButton.IsEnabled = update.State is not "checking" and not "downloading";
-        DownloadUpdateButton.Visibility = update.State is "available" or "ready"
+        CheckUpdatesButton.IsEnabled = update.State is not "checking" and not "downloading" and not "installing";
+        // The one button follows the update through its states: download
+        // what a check found, restart once it is verified and staged. A copy
+        // that cannot update itself offers the release page instead.
+        var actionable = update.State is "available" or "ready";
+        DownloadUpdateButton.Visibility = actionable
             ? Visibility.Visible
             : Visibility.Collapsed;
-        DownloadUpdateButton.IsEnabled = update.State == "available";
+        DownloadUpdateButton.IsEnabled = actionable;
+        DownloadUpdateButton.Content = (update.State, update.Unsupported) switch
+        {
+            ("ready", _) => "Restart to update",
+            ("available", { Length: > 0 }) => "Download from the release page",
+            _ => "Download update",
+        };
     }
 
     private static void SelectComboByTag(ComboBox box, string? tag, int fallbackIndex)
@@ -547,7 +560,29 @@ public sealed partial class SettingsView : UserControl
 
     private void CheckUpdates_Click(object sender, RoutedEventArgs e) => _state?.CheckForUpdates();
 
-    private void DownloadUpdate_Click(object sender, RoutedEventArgs e) => _state?.DownloadUpdate();
+    private async void DownloadUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        var state = _state;
+        if (state is null) return;
+        var update = state.UpdateStatus;
+        // The one button follows the update through its states: restart into
+        // a staged download, download what a check found, or open the release
+        // page for a copy that cannot update itself.
+        if (update.State == "ready")
+        {
+            state.InstallUpdate();
+            return;
+        }
+        if (update.State == "available" && update.Unsupported is { Length: > 0 })
+        {
+            if (update.Url is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var page))
+            {
+                await Windows.System.Launcher.LaunchUriAsync(page);
+            }
+            return;
+        }
+        state.DownloadUpdate();
+    }
 
     private void Shortcuts_Click(object sender, RoutedEventArgs e)
         => ShortcutsRequested?.Invoke(this, EventArgs.Empty);

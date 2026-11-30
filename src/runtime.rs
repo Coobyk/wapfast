@@ -759,15 +759,46 @@ pub struct UpdateStatusDto {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download_percent: Option<u8>,
+    /// Why this copy cannot install the release it found (the update is
+    /// still announced): package-managed, no marker file, and so on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsupported: Option<String>,
+    /// The release page, for copies that must download their update by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 impl Default for UpdateStatusDto {
     fn default() -> Self {
         Self {
             state: "idle".into(), latest_version: None, release_notes: None,
-            error: None, download_percent: None,
+            error: None, download_percent: None, unsupported: None, url: None,
         }
     }
+}
+
+/// What an update worker thread reports back to the runtime. The workers
+/// block on network and installer operations, so they run off the FFI
+/// thread and speak only through this channel; `poll_events` drains it.
+pub enum UpdateWorkerEvent {
+    /// A check finished: up to date, or a newer release with the reason it
+    /// cannot be installed here when there is one.
+    Checked(Result<CheckOutcome, String>),
+    /// Download progress: bytes received of the published size.
+    Progress { received: u64, total: u64 },
+    /// A download finished; the staged update moves into the runtime.
+    Downloaded(Result<Box<crate::updates::Prepared>, String>),
+    /// The handoff started the helper (`Ok`), or failed before it.
+    Installed(Result<(), String>),
+}
+
+/// What a check learned, for [`UpdateWorkerEvent::Checked`].
+pub enum CheckOutcome {
+    UpToDate,
+    Available {
+        release: crate::updates::Release,
+        unsupported: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -864,6 +895,17 @@ pub struct Runtime {
     pub local_frame: Option<crate::rgba::RgbaImage>,
     pub remote_frame: Option<crate::rgba::RgbaImage>,
     pub update_status: UpdateStatusDto,
+    /// The newer release the last check found, kept for `download_update`.
+    pub update_release: Option<crate::updates::Release>,
+    /// The verified download, waiting for the user's explicit restart.
+    pub update_prepared: Option<Box<crate::updates::Prepared>>,
+    /// The running check, download or install worker's report channel.
+    /// `Some` doubles as the busy flag: only one update operation at a time.
+    update_events: Option<std::sync::mpsc::Receiver<UpdateWorkerEvent>>,
+    /// When the next automatic check is due, while the setting is on.
+    next_update_check: Option<SystemTime>,
+    /// Carried into the relaunched app's command line on install.
+    verbose: bool,
 }
 
 /// Profile-picture lookups one account may have running at once. A cached
@@ -873,7 +915,7 @@ pub struct Runtime {
 const AVATAR_LOOKUPS_AT_ONCE: usize = 4;
 
 impl Runtime {
-    pub fn new(_config: &InitConfigDto, wake: FfiWake) -> Self {
+    pub fn new(config: &InitConfigDto, wake: FfiWake) -> Self {
         let dirs = crate::paths::AppDirs::discover();
         let settings = crate::settings::Settings::load(&dirs.settings_file());
         crate::proxy::configure(&settings.proxy);
@@ -906,6 +948,11 @@ impl Runtime {
             contacts: Default::default(), labels: Default::default(), self_ids: Default::default(), avatar_requests: Default::default(),
             avatar_queue: Default::default(), avatar_contact_queue: Default::default(), avatar_in_flight: Default::default(), avatar_versions: Default::default(), queued: Default::default(), wake,
             app_locked: false, app_lock_configured: false, local_frame: None, remote_frame: None, update_status: UpdateStatusDto::default(),
+            update_release: None, update_prepared: None, update_events: None,
+            // The first automatic check waits a moment so startup traffic
+            // (linking, history sync) is not competing with it.
+            next_update_check: Some(SystemTime::now() + std::time::Duration::from_secs(20)),
+            verbose: config.verbose,
         };
         runtime.spawn_accounts();
         runtime
@@ -1398,6 +1445,206 @@ impl Runtime {
         }
     }
 
+    fn emit_update_status(&mut self) {
+        let status = self.update_status.clone();
+        self.queued.push_back(FfiEventEnvelope::new("update_status", None, serde_json::json!(status)));
+    }
+
+    /// Starts a release check on a worker thread. A check already running,
+    /// or a download or install in progress, makes this a no-op: the update
+    /// state machine runs one operation at a time.
+    pub fn check_updates(&mut self) -> serde_json::Value {
+        if self.update_events.is_some() {
+            return serde_json::json!({"ok": true});
+        }
+        self.update_release = None;
+        self.update_status = UpdateStatusDto { state: "checking".into(), ..UpdateStatusDto::default() };
+        self.emit_update_status();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_events = Some(rx);
+        let wake = self.wake.clone();
+        std::thread::spawn(move || {
+            let outcome = (|| -> anyhow::Result<CheckOutcome> {
+                let updater = crate::updates::updater()?;
+                let Some(release) = updater.check()? else {
+                    return Ok(CheckOutcome::UpToDate);
+                };
+                // Announce only a release whose signed checksums verify and
+                // name this system's download; whether this copy may install
+                // it decides which button the interface shows, not whether
+                // it hears about the release.
+                let verified = updater.verify(&release)?;
+                let unsupported = updater.installable(&verified).err().map(|reason| reason.to_string());
+                Ok(CheckOutcome::Available { release, unsupported })
+            })();
+            let _ = tx.send(UpdateWorkerEvent::Checked(outcome.map_err(|error| format!("{error:#}"))));
+            wake.wake();
+        });
+        serde_json::json!({"ok": true})
+    }
+
+    /// Downloads the release the last check found, on a worker thread.
+    /// Refused for a copy that cannot install it: the interface offers the
+    /// release page instead.
+    pub fn download_update(&mut self) -> serde_json::Value {
+        if self.update_events.is_some() {
+            return serde_json::json!({"ok": false, "error": "an update operation is already running"});
+        }
+        let Some(release) = self.update_release.clone() else {
+            return serde_json::json!({"ok": false, "error": "no update has been found yet"});
+        };
+        if self.update_status.unsupported.is_some() {
+            return serde_json::json!({"ok": false, "error": "this installation cannot update itself"});
+        }
+        self.update_status.state = "downloading".into();
+        self.update_status.download_percent = Some(0);
+        self.emit_update_status();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_events = Some(rx);
+        let wake = self.wake.clone();
+        std::thread::spawn(move || {
+            let progress = tx.clone();
+            let wake_progress = wake.clone();
+            let before = crate::updates::staging_folders();
+            let result = crate::updates::updater().and_then(|updater| {
+                updater.download(&release, move |received, total| {
+                    let _ = progress.send(UpdateWorkerEvent::Progress { received, total });
+                    wake_progress.wake();
+                })
+            });
+            if result.is_ok() {
+                // The helper the handoff copies into the staging folder is
+                // this same .NET apphost; it cannot start without the runtime
+                // configuration, which is not a .dll and so never comes along.
+                crate::updates::supplement_staging(&before);
+            }
+            let _ = tx.send(UpdateWorkerEvent::Downloaded(
+                result.map(Box::new).map_err(|error| format!("{error:#}")),
+            ));
+            wake.wake();
+        });
+        serde_json::json!({"ok": true})
+    }
+
+    /// Hands the downloaded update to the helper and reports `installing`.
+    /// The interface must quit the process right after: the helper waits
+    /// one minute for it to exit, then installs and relaunches the app.
+    pub fn install_update(&mut self) -> serde_json::Value {
+        if self.update_events.is_some() {
+            return serde_json::json!({"ok": false, "error": "an update operation is already running"});
+        }
+        let Some(prepared) = self.update_prepared.take() else {
+            return serde_json::json!({"ok": false, "error": "no update has been downloaded yet"});
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_events = Some(rx);
+        let wake = self.wake.clone();
+        let verbose = self.verbose;
+        std::thread::spawn(move || {
+            let mut arguments = Vec::new();
+            if verbose {
+                arguments.push("--verbose".to_owned());
+            }
+            let result = crate::updates::updater()
+                .and_then(|updater| updater.handoff(*prepared, arguments));
+            let _ = tx.send(UpdateWorkerEvent::Installed(result.map_err(|error| format!("{error:#}"))));
+            wake.wake();
+        });
+        serde_json::json!({"ok": true})
+    }
+
+    /// Applies what update workers reported since the last poll. Terminal
+    /// answers close the operation; progress only moves the percent.
+    fn drain_update_events(&mut self) {
+        let mut events = Vec::new();
+        if let Some(rx) = &self.update_events {
+            while let Ok(event) = rx.try_recv() {
+                events.push(event);
+            }
+        }
+        for event in events {
+            match event {
+                UpdateWorkerEvent::Checked(Ok(CheckOutcome::UpToDate)) => {
+                    self.update_events = None;
+                    self.update_release = None;
+                    self.update_status = UpdateStatusDto { state: "up_to_date".into(), ..UpdateStatusDto::default() };
+                    self.emit_update_status();
+                }
+                UpdateWorkerEvent::Checked(Ok(CheckOutcome::Available { release, unsupported })) => {
+                    self.update_events = None;
+                    self.update_status = UpdateStatusDto {
+                        state: "available".into(),
+                        latest_version: Some(release.version.clone()),
+                        url: Some(release.url.clone()),
+                        unsupported,
+                        ..UpdateStatusDto::default()
+                    };
+                    self.update_release = Some(release);
+                    self.emit_update_status();
+                    // The restart stays explicit either way; only the
+                    // download may happen in the background.
+                    if self.settings.download_updates_automatically && self.update_status.unsupported.is_none() {
+                        self.download_update();
+                    }
+                }
+                UpdateWorkerEvent::Checked(Err(error)) => {
+                    self.update_events = None;
+                    self.update_status.state = "error".into();
+                    self.update_status.error = Some(error);
+                    self.emit_update_status();
+                }
+                UpdateWorkerEvent::Progress { received, total } => {
+                    if total > 0 {
+                        let percent = (received.saturating_mul(100) / total).min(100) as u8;
+                        if self.update_status.download_percent != Some(percent) {
+                            self.update_status.download_percent = Some(percent);
+                            self.emit_update_status();
+                        }
+                    }
+                }
+                UpdateWorkerEvent::Downloaded(Ok(prepared)) => {
+                    self.update_events = None;
+                    self.update_status.state = "ready".into();
+                    self.update_status.download_percent = None;
+                    self.update_prepared = Some(prepared);
+                    self.emit_update_status();
+                }
+                UpdateWorkerEvent::Downloaded(Err(error)) => {
+                    self.update_events = None;
+                    self.update_status.state = "error".into();
+                    self.update_status.download_percent = None;
+                    self.update_status.error = Some(error);
+                    self.emit_update_status();
+                }
+                UpdateWorkerEvent::Installed(Ok(())) => {
+                    self.update_events = None;
+                    self.update_status.state = "installing".into();
+                    self.emit_update_status();
+                }
+                UpdateWorkerEvent::Installed(Err(error)) => {
+                    self.update_events = None;
+                    self.update_status.state = "error".into();
+                    self.update_status.error = Some(error);
+                    self.emit_update_status();
+                }
+            }
+        }
+    }
+
+    /// The once-a-day automatic check the settings ask for, driven by the
+    /// host's polling so it never blocks startup or the FFI thread: the
+    /// check itself runs on its own worker thread either way.
+    fn pump_update_schedule(&mut self) {
+        let Some(due) = self.next_update_check else { return };
+        if SystemTime::now() < due {
+            return;
+        }
+        self.next_update_check = Some(SystemTime::now() + crate::updates::CHECK_INTERVAL);
+        if self.settings.check_for_updates && self.update_events.is_none() && self.update_prepared.is_none() {
+            self.check_updates();
+        }
+    }
+
     pub fn dispatch(&mut self, kind: &str, account: Option<&str>, payload: &serde_json::Value) -> serde_json::Value {
         use crate::backend::Command;
         let strv = |key: &str| payload.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
@@ -1405,7 +1652,9 @@ impl Runtime {
         let chat = strv("chat_id"); let message = strv("message_id");
         if kind == "unlock_app" { self.app_locked = false; self.queued.push_back(FfiEventEnvelope::new("app_lock",None,serde_json::json!({"locked":false,"configured":self.app_lock_configured}))); return serde_json::json!({"ok":true}); }
         if kind == "lock_app" { if self.app_lock_configured { self.app_locked = true; } self.queued.push_back(FfiEventEnvelope::new("app_lock",None,serde_json::json!({"locked":self.app_locked,"configured":self.app_lock_configured}))); return serde_json::json!({"ok":true}); }
-        if kind == "check_updates" { self.update_status.state="up_to_date".into(); self.queued.push_back(FfiEventEnvelope::new("update_status",None,serde_json::json!(self.update_status))); return serde_json::json!({"ok":true}); }
+        if kind == "check_updates" { return self.check_updates(); }
+        if kind == "download_update" { return self.download_update(); }
+        if kind == "install_update" { return self.install_update(); }
         // Account lifecycle commands are process-level and must be handled
         // before resolving a backend. In particular, there is no backend for
         // the account being added and the active account may not be the one
@@ -1696,6 +1945,8 @@ impl Runtime {
 
     pub fn poll_events(&mut self) -> Vec<FfiEventEnvelope> {
         self.drain_backend_events();
+        self.drain_update_events();
+        self.pump_update_schedule();
         self.queued.drain(..).collect()
     }
 }

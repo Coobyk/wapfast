@@ -147,6 +147,9 @@ public sealed class AppState : ObservableObject
 
     public event Action<SettingsDto>? SettingsChanged;
     public event Action<NavPage>? PageChanged;
+    /// <summary>The update helper has been started and waits for this
+    /// process to exit. The shell subscribes and quits.</summary>
+    public event Action? UpdateInstalling;
     public event Action<ChatItemVm?>? OpenChatChanged;
     public event Action<ActiveCallDto?>? ActiveCallChanged;
     public event Action? VideoFrameUpdated;
@@ -581,7 +584,14 @@ public sealed class AppState : ObservableObject
             case "update_status":
             {
                 var u = ev.Payload.Deserialize<UpdateStatusDto>(CoreJson.Options);
-                if (u is not null) UpdateStatus = u;
+                if (u is not null)
+                {
+                    UpdateStatus = u;
+                    // The handoff has started the update helper: it installs
+                    // the moment this process exits and waits only one minute,
+                    // so the shell must quit right away.
+                    if (u.State == "installing") UpdateInstalling?.Invoke();
+                }
                 break;
             }
             case "toast":
@@ -1007,6 +1017,9 @@ public sealed class AppState : ObservableObject
     public void LoadMessageInfo(string chatId, string messageId) => Core.Dispatch("load_message_info", new { chat_id = chatId, message_id = messageId }, _activeAccountId);
     public void CheckForUpdates() => Core.Dispatch("check_updates");
     public void DownloadUpdate() => Core.Dispatch("download_update");
+    /// <summary>Hands the downloaded update to the helper. The core answers
+    /// with the `installing` state and the shell quits for it.</summary>
+    public void InstallUpdate() => Core.Dispatch("install_update");
 
     public bool TryUnlockApp(string passcode)
     {

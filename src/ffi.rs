@@ -109,6 +109,77 @@ pub extern "C" fn zf_free_string(ptr: *mut c_char) {
     if !ptr.is_null() { unsafe { drop(CString::from_raw(ptr)); } }
 }
 
+// ---------------------------------------------------------------------------
+// Self-update launch interception
+//
+// fastframe-update's contract wants `intercept` to be the first thing the
+// process runs: with `--apply-update <job>` this process is the update
+// helper, runs the install inside `intercept` and exits there. The WinUI
+// entry point (`Program.Main`) therefore calls `zf_update_intercept` before
+// touching XAML, single-instance state or the core runtime. In a normal
+// launch the call returns the command line without the update flags, plus
+// whatever a relaunch after an update carried.
+// ---------------------------------------------------------------------------
+
+/// The receipt a relaunched-after-update app acknowledges once its window
+/// is up. Held here because `fastframe_update::Receipt` is neither cloneable
+/// nor serializable; it is consumed by exactly one acknowledge call.
+static UPDATE_RECEIPT: Mutex<Option<fastframe_update::Receipt>> = Mutex::new(None);
+
+/// The intercepted launch, computed once: a second call must not parse the
+/// command line again nor hand out a second receipt.
+static UPDATE_LAUNCH: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+
+fn intercept_launch() -> serde_json::Value {
+    let launch = fastframe_update::intercept(&crate::updates::CONFIG);
+    let receipt = launch.receipt.is_some();
+    if let Some(receipt) = launch.receipt {
+        *UPDATE_RECEIPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(receipt);
+    }
+    serde_json::json!({
+        "arguments": launch.arguments.iter().map(|argument| argument.to_string_lossy()).collect::<Vec<_>>(),
+        "receipt": receipt,
+        "error": launch.error,
+        "failure": launch.failure,
+    })
+}
+
+/// Runs fastframe-update's launch interception and answers JSON:
+/// `{arguments, receipt, error, failure}`. When this process was started as
+/// the update helper (`wapfast.exe --apply-update <job>`) the call never
+/// returns: the helper installs the update inside it and the process exits.
+/// Must be the first native call the process makes, before `zf_init`.
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_update_intercept() -> *mut c_char {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        UPDATE_LAUNCH.get_or_init(intercept_launch).clone()
+    }));
+    json_string(result.unwrap_or_else(|_| serde_json::json!({
+        "arguments": std::env::args_os().map(|argument| argument.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+        "receipt": false,
+        "error": serde_json::Value::Null,
+        "failure": serde_json::Value::Null,
+    })))
+}
+
+/// Acknowledges the update receipt a relaunched app carries, on its own
+/// thread so the interface never blocks. Tells the waiting helper the
+/// update started; without it the helper rolls the install back after a
+/// minute. A no-op when this launch carries no receipt.
+#[unsafe(no_mangle)]
+pub extern "C" fn zf_update_acknowledge_receipt() {
+    let receipt = UPDATE_RECEIPT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    let Some(receipt) = receipt else { return };
+    std::thread::spawn(move || {
+        if let Err(error) = receipt.acknowledge() {
+            log::warn!("could not acknowledge the update receipt: {error:#}");
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
