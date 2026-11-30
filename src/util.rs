@@ -104,6 +104,7 @@ mod clock_preference {
 
     /// Whether GNOME's `clock-format` names a 12-hour clock, or `None` for
     /// anything but its two values.
+    #[cfg(test)]
     pub(super) fn clock_format(value: Option<&str>) -> Option<bool> {
         match value? {
             "12h" => Some(true),

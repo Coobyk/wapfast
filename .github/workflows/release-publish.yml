@@ -167,6 +167,7 @@ jobs:
     name: sign and publish
     needs: build
     runs-on: ubuntu-latest
+    environment: release-signing
     permissions:
       contents: write
     steps:
