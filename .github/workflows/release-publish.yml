@@ -142,9 +142,10 @@ jobs:
       - name: Build the setup program
         shell: pwsh
         run: |
-          $version = "${GITHUB_REF_NAME}".TrimStart("v")
+          $version = "$env:GITHUB_REF_NAME".TrimStart("v")
+          $numeric = $version -replace '-.*$', ''
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
-            "/DVersion=$version" "/DNumericVersion=$version" "/DArch=${{ matrix.inno-arch }}" `
+            "/DVersion=$version" "/DNumericVersion=$numeric" "/DArch=${{ matrix.inno-arch }}" `
             "/DPublishDir=$PWD\dist\input-${{ matrix.target }}" `
             "/DOutputDir=$PWD\dist" `
             packaging\windows\wapfast.iss
