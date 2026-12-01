@@ -125,3 +125,4 @@ jobs:
           if (-not (Test-Path "artifacts/publish-${{ matrix.target }}/wapfast.exe")) { throw "wapfast.exe missing" }
           if (-not (Test-Path "artifacts/publish-${{ matrix.target }}/wapfast_core.dll")) { throw "wapfast_core.dll missing" }
           if (-not (Test-Path "artifacts/publish-${{ matrix.target }}/wapfast.runtimeconfig.json")) { throw "wapfast.runtimeconfig.json missing" }
+          if (-not (Test-Path "artifacts/publish-${{ matrix.target }}/wapfast.pri")) { throw "wapfast.pri missing" }

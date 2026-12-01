@@ -117,6 +117,7 @@ jobs:
           if (-not (Test-Path "$payload/wapfast.exe")) { throw "payload misses wapfast.exe" }
           if (-not (Test-Path "$payload/wapfast_core.dll")) { throw "payload misses wapfast_core.dll" }
           if (-not (Test-Path "$payload/wapfast.runtimeconfig.json")) { throw "payload misses wapfast.runtimeconfig.json" }
+          if (-not (Test-Path "$payload/wapfast.pri")) { throw "payload misses wapfast.pri" }
       - name: Install WiX
         run: |
           dotnet tool install --global wix --version 5.0.2
