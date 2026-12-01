@@ -135,6 +135,7 @@ jobs:
             -pdbtype none \
             -o "dist/wapfast-v${version}-${{ matrix.target }}.msi"
       - name: Build the setup tools
+        shell: bash
         run: |
           export WAPFAST_SETUP_VERSION="${GITHUB_REF_NAME#v}"
           cargo build --release --locked --target x86_64-pc-windows-msvc --bin wapfast-packer --manifest-path packaging/windows/installer/Cargo.toml

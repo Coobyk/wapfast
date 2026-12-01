@@ -24,7 +24,7 @@
     <!-- The version the installer packages and the updater compares. Keep
          it in step with the Rust core's Cargo.toml: the release workflow
          refuses a tag that does not match. -->
-    <Version>0.22.1</Version>
+    <Version>0.22.2</Version>
     <!-- Program.Main is ours, not the XAML compiler's: the update helper
          must run before the framework application object exists. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
