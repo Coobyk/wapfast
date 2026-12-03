@@ -889,7 +889,7 @@ public sealed class AppState : ObservableObject
         => Core.Dispatch("vote_poll", new { chat_id = chatId, message_id = messageId, choices }, _activeAccountId);
 
     public void CreatePoll(string chatId, string question, List<string> options, bool allowMultiple)
-        => Core.Dispatch("create_poll", new { chat_id = chatId, question, options, allow_multiple = allowMultiple }, _activeAccountId);
+        => DispatchAndReportErrors("create_poll", new { chat_id = chatId, question, options, allow_multiple = allowMultiple }, _activeAccountId, "Could not send the poll.");
 
     public void ReplyInteractive(string chatId, string messageId, int buttonIndex, int? choiceIndex = null)
         => Core.Dispatch("reply_interactive", new { chat_id = chatId, message_id = messageId, button = buttonIndex, choice = choiceIndex }, _activeAccountId);

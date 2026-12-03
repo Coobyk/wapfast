@@ -1870,6 +1870,27 @@ impl Backend {
         )
     }
 
+    #[cfg(test)]
+    pub fn capture_commands() -> (
+        Self,
+        mpsc::UnboundedReceiver<Command>,
+        std::sync::mpsc::Sender<Event>,
+    ) {
+        let (command_tx, command_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        (
+            Self {
+                startup: None,
+                commands: command_tx,
+                events: event_rx,
+                thread: None,
+                offline: false,
+            },
+            command_rx,
+            event_tx,
+        )
+    }
+
     /// Disables commands except shutdown.
     pub fn set_offline(&mut self, offline: bool) {
         self.offline = offline;

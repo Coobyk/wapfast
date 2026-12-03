@@ -2303,6 +2303,24 @@ impl Runtime {
                 message,
             }),
             "download_motion" => backend.send(Command::DownloadMotion { chat, message }),
+            "create_poll" => backend.send(Command::CreatePoll {
+                chat,
+                draft: crate::model::PollDraft {
+                    question: strv("question"),
+                    options: payload
+                        .get("options")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|options| {
+                            options
+                                .iter()
+                                .filter_map(serde_json::Value::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    multiple: boolv("allow_multiple"),
+                },
+            }),
             "vote_poll" => backend.send(Command::VotePoll {
                 chat,
                 message,
@@ -2865,6 +2883,13 @@ impl Runtime {
                 "stickers",
                 serde_json::json!({"recent":recent,"packs":[]}),
             ),
+            Event::PollCreated {
+                error: Some(error), ..
+            } => emit(
+                self,
+                "toast",
+                serde_json::json!({"message":error,"error":true}),
+            ),
             Event::Error(message) => emit(
                 self,
                 "toast",
@@ -2884,5 +2909,102 @@ impl Runtime {
         self.drain_update_events();
         self.pump_update_schedule();
         self.queued.drain(..).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::json;
+
+    use super::{FfiWake, Runtime};
+    use crate::backend::{Backend, Command, Event};
+
+    fn runtime_for_test(root: &Path) -> Runtime {
+        Runtime {
+            settings: crate::settings::Settings::default(),
+            roster: crate::settings::AccountRoster::default(),
+            roster_writable: true,
+            dirs: crate::paths::AppDirs::under(root),
+            backends: Default::default(),
+            summaries: Default::default(),
+            chats: Default::default(),
+            contacts: Default::default(),
+            labels: Default::default(),
+            self_ids: Default::default(),
+            avatar_requests: Default::default(),
+            avatar_queue: Default::default(),
+            avatar_contact_queue: Default::default(),
+            avatar_in_flight: Default::default(),
+            avatar_versions: Default::default(),
+            queued: Default::default(),
+            wake: FfiWake::noop(),
+            app_locked: false,
+            app_lock_configured: false,
+            local_frame: None,
+            remote_frame: None,
+            update_status: Default::default(),
+            update_release: None,
+            update_prepared: None,
+            update_events: None,
+            next_update_check: None,
+            verbose: false,
+        }
+    }
+
+    #[test]
+    fn create_poll_reaches_the_backend_with_its_draft() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut runtime = runtime_for_test(directory.path());
+        let (backend, mut commands, _events) = Backend::capture_commands();
+        runtime.backends.insert("1".into(), backend);
+
+        let response = runtime.dispatch(
+            "create_poll",
+            Some("1"),
+            &json!({
+                "chat_id": "12345@s.whatsapp.net",
+                "question": "Lunch?",
+                "options": ["Yes", "No"],
+                "allow_multiple": true
+            }),
+        );
+
+        assert_eq!(response, json!({"ok": true}));
+        let command = commands.try_recv().expect("create_poll command");
+        let Command::CreatePoll { chat, draft } = command else {
+            panic!("expected CreatePoll, got {command:?}");
+        };
+        assert_eq!(chat, "12345@s.whatsapp.net");
+        assert_eq!(draft.question, "Lunch?");
+        assert_eq!(draft.options, vec!["Yes".to_owned(), "No".to_owned()]);
+        assert!(draft.multiple);
+    }
+
+    #[test]
+    fn poll_creation_errors_reach_the_interface_as_error_toasts() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut runtime = runtime_for_test(directory.path());
+        let (backend, _commands, events) = Backend::capture_commands();
+        runtime.backends.insert("1".into(), backend);
+        events
+            .send(Event::PollCreated {
+                chat: "12345@s.whatsapp.net".into(),
+                error: Some("Polls cannot be sent to this chat.".into()),
+            })
+            .unwrap();
+
+        let emitted = runtime.poll_events();
+
+        assert!(emitted.iter().any(|event| {
+            event.kind == "toast"
+                && event.account_id.as_deref() == Some("1")
+                && event.payload
+                    == json!({
+                        "message": "Polls cannot be sent to this chat.",
+                        "error": true
+                    })
+        }));
     }
 }

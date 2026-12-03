@@ -163,7 +163,33 @@
                             <TextBlock
                                 x:Name="DeliveryText"
                                 FontSize="10"
-                                Foreground="{ThemeResource ZapBubbleMetaBrush}" />
+                                Foreground="{ThemeResource ZapBubbleMetaBrush}"
+                                Visibility="Collapsed" />
+                            <Canvas
+                                x:Name="DeliveryTicks"
+                                Width="8.8"
+                                Height="8.4"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed">
+                                <Path
+                                    x:Name="DeliveryFirstTick"
+                                    Data="M1,4.2 L3.2,6.2 L7.9,0.9"
+                                    Stroke="{ThemeResource ZapBubbleMetaBrush}"
+                                    StrokeThickness="1.25"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round" />
+                                <Path
+                                    x:Name="DeliverySecondTick"
+                                    Canvas.Left="4.7"
+                                    Data="M1,4.2 L3.2,6.2 L7.9,0.9"
+                                    Stroke="{ThemeResource ZapBubbleMetaBrush}"
+                                    StrokeThickness="1.25"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round"
+                                    Visibility="Collapsed" />
+                            </Canvas>
                         </StackPanel>
                     </Grid>
                 </Border>

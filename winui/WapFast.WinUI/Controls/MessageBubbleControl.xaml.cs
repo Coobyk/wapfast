@@ -207,28 +207,49 @@ public sealed partial class MessageBubbleControl : UserControl
 
     private void RenderDelivery(MessageDto data)
     {
+        DeliveryText.Visibility = Visibility.Collapsed;
+        DeliveryTicks.Visibility = Visibility.Collapsed;
+        DeliverySecondTick.Visibility = Visibility.Collapsed;
+
         if (!data.FromMe || string.IsNullOrEmpty(data.Delivery) || data.Delivery == "none")
         {
             DeliveryText.Text = "";
             return;
         }
 
-        DeliveryText.Text = data.Delivery switch
-        {
-            "sending" => "🕒",
-            "sent" => "✓",
-            "delivered" => "✓✓",
-            "read" => "✓✓",
-            "played" => "✓✓",
-            "failed" => "⚠",
-            _ => "",
-        };
-        DeliveryText.Foreground = data.Delivery switch
+        var brush = data.Delivery switch
         {
             "read" or "played" => ThemeBrush("ZapReadTickBrush", Color.FromArgb(255, 83, 189, 235)),
             "failed" => ThemeBrush("ZapDangerBrush", Color.FromArgb(255, 241, 92, 109)),
             _ => ThemeBrush("ZapBubbleMetaBrush", Color.FromArgb(153, 255, 255, 255)),
         };
+        DeliveryText.Foreground = brush;
+        DeliveryFirstTick.Stroke = brush;
+        DeliverySecondTick.Stroke = brush;
+
+        switch (data.Delivery)
+        {
+            case "sending":
+                DeliveryText.Text = "🕒";
+                DeliveryText.Visibility = Visibility.Visible;
+                break;
+            case "failed":
+                DeliveryText.Text = "⚠";
+                DeliveryText.Visibility = Visibility.Visible;
+                break;
+            case "sent":
+                DeliveryTicks.Width = 8.8;
+                DeliveryTicks.Visibility = Visibility.Visible;
+                break;
+            case "delivered" or "read" or "played":
+                DeliveryTicks.Width = 13.4;
+                DeliverySecondTick.Visibility = Visibility.Visible;
+                DeliveryTicks.Visibility = Visibility.Visible;
+                break;
+            default:
+                DeliveryText.Text = "";
+                break;
+        }
     }
 
     private void BuildContent(MessageItemVm msg, MessageDto data)
