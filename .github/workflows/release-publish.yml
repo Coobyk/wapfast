@@ -17,7 +17,21 @@ name: Release
 # job's temporary directory.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to rebuild and publish
+        required: true
+        type: string
+
+# Automatic main releases are serialized because they choose versions and
+# update main. Manual tag publications are independent and must not displace
+# a pending automatic release, so each tag gets its own group.
+concurrency:
+  group: ${{ github.ref_type == 'tag' && format('release-tag-{0}', github.ref_name) || 'release-main' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -28,23 +42,118 @@ env:
 
 jobs:
   release-source:
-    name: tag is on main and matches the version
+    name: release commit is on main and matches the version
     runs-on: ubuntu-latest
+    # The automatic release commit is pushed with the workflow token. GitHub
+    # does not normally start another workflow for such a push; this guard also
+    # keeps the pipeline non-recursive if that behaviour ever changes.
+    if: ${{ github.actor != 'github-actions[bot]' && !(github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v') && contains(github.event.head_commit.author.email, 'github-actions[bot]')) }}
+    permissions:
+      contents: write
+    outputs:
+      release_tag: ${{ steps.release.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Require the release commit on main
+      - name: Check whether this push is already released
+        id: coverage
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
         run: |
+          set -euo pipefail
+          git fetch --tags --force origin
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+          latest=""
+          while IFS= read -r tag; do
+            if git merge-base --is-ancestor "$tag" refs/remotes/origin/main 2>/dev/null; then
+              latest=$tag
+              break
+            fi
+          done < <(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr)
+          covered=false
+          if [ -n "$latest" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$latest"; then
+            covered=true
+          fi
+          echo "covered=$covered" >> "$GITHUB_OUTPUT"
+      - name: Prepare the automatic patch release
+        id: prepare
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.coverage.outputs.covered != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          # Several pushes can arrive while their serialized workflow runs wait.
+          # Release the newest main in the first run; the later queued runs then
+          # see their push is already covered by that tag and skip.
+          git reset --hard refs/remotes/origin/main
+          version=$(bash .github/scripts/prepare-release.sh "${{ github.repository }}")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add \
+            Cargo.toml \
+            Cargo.lock \
+            packaging/windows/installer/Cargo.toml \
+            packaging/windows/installer/Cargo.lock \
+            winui/WapFast.WinUI/WapFast.WinUI.csproj \
+            "packaging/release-notes/v$version.md"
+          # A push that already bumped every versioned file and supplied notes
+          # needs no automated commit; tag the pushed commit itself.
+          if ! git diff --cached --quiet; then
+            git commit -m "Release v$version"
+          fi
+          git tag -a "v$version" -m "Release v$version"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$version"
+          echo "release_tag=v$version" >> "$GITHUB_OUTPUT"
+      - name: Resolve the release tag
+        id: release
+        shell: bash
+        env:
+          PUSHED_REF_TYPE: ${{ github.ref_type }}
+          PUSHED_TAG: ${{ github.ref_name }}
+          PUSH_COVERED: ${{ steps.coverage.outputs.covered }}
+          PREPARED_TAG: ${{ steps.prepare.outputs.release_tag }}
+          RECOVERY_TAG: ${{ inputs.release_tag }}
+        run: |
+          version_regex='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if [ "$PUSHED_REF_TYPE" = "tag" ]; then
+            release_tag=$PUSHED_TAG
+          elif [ -n "$RECOVERY_TAG" ]; then
+            release_tag=$RECOVERY_TAG
+          fi
+          if [ "${release_tag:-}" ]; then
+            if [[ ! "$release_tag" =~ $version_regex ]]; then
+              echo "Release tags must be semantic versions, optionally with a prerelease suffix: $release_tag" >&2
+              exit 1
+            fi
+            printf 'release_tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
+          elif [ "$PUSH_COVERED" = "true" ]; then
+            echo "This push is already contained in the latest release tag."
+            echo "release_tag=" >> "$GITHUB_OUTPUT"
+          else
+            printf 'release_tag=%s\n' "$PREPARED_TAG" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Require the release commit on main
+        if: steps.release.outputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
+        run: |
+          git fetch --tags --force origin
+          commit=$(git rev-parse "$RELEASE_TAG^{commit}")
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
             echo "Release tags must point to a commit already on origin/main." >&2
             exit 1
           fi
       - name: Check release version
+        if: steps.release.outputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
         run: |
+          git checkout --detach "$RELEASE_TAG"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          test "$GITHUB_REF_NAME" = "v$version"
+          test "$RELEASE_TAG" = "v$version"
           csproj=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' winui/WapFast.WinUI/WapFast.WinUI.csproj | head -n 1 | tr -d '[:space:]')
           if [ "$csproj" != "$version" ]; then
             echo "WapFast.WinUI.csproj version $csproj does not match Cargo.toml $version" >&2
@@ -54,16 +163,22 @@ jobs:
       # updater's announcement links the release page, so a tag without
       # notes must never publish.
       - name: Require release notes for stable tags
+        if: steps.release.outputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
         run: |
-          case "$GITHUB_REF_NAME" in
+          case "$RELEASE_TAG" in
             *-*) echo "Prerelease tag; placeholder notes are fine" ;;
-            *) test -f "packaging/release-notes/$GITHUB_REF_NAME.md" ;;
+            *) test -f "packaging/release-notes/$RELEASE_TAG.md" ;;
           esac
 
   build:
     name: build (${{ matrix.target }})
     needs: release-source
+    if: needs.release-source.outputs.release_tag != ''
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ needs.release-source.outputs.release_tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -77,6 +192,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ format('refs/tags/{0}', needs.release-source.outputs.release_tag) }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -125,7 +242,7 @@ jobs:
       - name: Build the MSI
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           numeric="${version%%-*}"
           export PATH="$PATH:$USERPROFILE/.dotnet/tools"
           wix build packaging/windows/wapfast.wxs \
@@ -138,13 +255,13 @@ jobs:
       - name: Build the setup tools
         shell: bash
         run: |
-          export WAPFAST_SETUP_VERSION="${GITHUB_REF_NAME#v}"
+          export WAPFAST_SETUP_VERSION="${RELEASE_TAG#v}"
           cargo build --release --locked --target x86_64-pc-windows-msvc --bin wapfast-packer --manifest-path packaging/windows/installer/Cargo.toml
           cargo build --release --locked --target ${{ matrix.target }} --bin wapfast-setup --manifest-path packaging/windows/installer/Cargo.toml
       - name: Write the setup bundle manifest
         shell: pwsh
         run: |
-          $version = "$env:GITHUB_REF_NAME".TrimStart("v")
+          $version = "$env:RELEASE_TAG".TrimStart("v")
           $manifest = [ordered]@{
             app_name         = 'WapFast'
             version          = $version
@@ -161,7 +278,7 @@ jobs:
       - name: Build the setup program
         shell: pwsh
         run: |
-          $version = "$env:GITHUB_REF_NAME".TrimStart("v")
+          $version = "$env:RELEASE_TAG".TrimStart("v")
           $packerExe = "packaging/windows/installer/target/x86_64-pc-windows-msvc/release/wapfast-packer.exe"
           $setupStubExe = "packaging/windows/installer/target/${{ matrix.target }}/release/wapfast-setup.exe"
           $out = "dist/wapfast-v$version-${{ matrix.target }}-setup.exe"
@@ -175,7 +292,7 @@ jobs:
       - name: Check the updater's asset names
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           test -f "dist/wapfast-v${version}-${{ matrix.target }}.msi"
           test -f "dist/wapfast-v${version}-${{ matrix.target }}-setup.exe"
       - uses: actions/upload-artifact@v7
@@ -188,13 +305,17 @@ jobs:
 
   publish:
     name: sign and publish
-    needs: build
+    needs: [build, release-source]
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ needs.release-source.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ format('refs/tags/{0}', needs.release-source.outputs.release_tag) }}
       - uses: actions/download-artifact@v7
         with:
           pattern: windows-*
@@ -245,19 +366,20 @@ jobs:
       - name: Release notes
         shell: bash
         run: |
-          if [ -f "packaging/release-notes/$GITHUB_REF_NAME.md" ]; then
-            cp "packaging/release-notes/$GITHUB_REF_NAME.md" "$RUNNER_TEMP/release-notes.md"
+          if [ -f "packaging/release-notes/$RELEASE_TAG.md" ]; then
+            cp "packaging/release-notes/$RELEASE_TAG.md" "$RUNNER_TEMP/release-notes.md"
           else
-            echo "WapFast $GITHUB_REF_NAME prerelease." > "$RUNNER_TEMP/release-notes.md"
+            echo "WapFast $RELEASE_TAG prerelease." > "$RUNNER_TEMP/release-notes.md"
           fi
       - name: Publish the release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          tag_name: ${{ needs.release-source.outputs.release_tag }}
           body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: false
           draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ !contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(needs.release-source.outputs.release_tag, '-') }}
+          make_latest: ${{ !contains(needs.release-source.outputs.release_tag, '-') }}
           files: |
             dist/wapfast-v*-*.msi
             dist/wapfast-v*-setup.exe

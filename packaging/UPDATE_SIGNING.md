@@ -11,10 +11,12 @@ fallback, runtime key override, or key fetched from the release being verified.
 Exact filenames bind each signed checksum to its version and platform.
 
 The `release-signing` GitHub environment holds `ZAPFAST_UPDATE_SIGNING_KEY`
-(an Ed25519 PKCS#8 PEM private key). It is restricted to `v*` tags and requires
-maintainer approval. Only the final signing/publishing job uses it, never PR
-builds or compilation. Approve the candidate's exact commit and build results
-before allowing that job to run. Do not bypass the approval gate.
+(an Ed25519 PKCS#8 PEM private key). Only the final signing/publishing job uses
+it, never PR builds or compilation. Automatic releases are triggered from
+`main` even though they publish a tag, so the environment must allow both the
+protected `main` branch and `v*` tags if deployment restrictions are configured.
+Maintainer approval may be added as a deliberate human gate, but automatic
+patch releases do not require one by default.
 
 The pinned `native-packages` `sign-release` action generates the manifest,
 checks that the secret matches the embedded public key, checks the artifact

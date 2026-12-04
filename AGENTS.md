@@ -750,11 +750,11 @@ release branches speculatively.
 Never use em dashes in user-facing writing, including release titles, release
 notes, and agent responses. Use commas, colons, parentheses, or full stops.
 
-Before writing release notes, read the previous two stable releases of
-`../spotifast` and match their style: a short plain-language summary, `New`
-and `Fixed` sections with bold user-facing results, a `Thanks` section, and
-a full-changelog link. Credit who did what on the relevant item, with issue
-or PR numbers, and acknowledge reporters separately from implementers.
+Before writing or editing release notes by hand, read the previous two stable
+releases of `../spotifast` and match their style: a short plain-language
+summary, `New` and `Fixed` sections with bold user-facing results, a `Thanks`
+section, and a full-changelog link. Credit who did what on the relevant item,
+with issue or PR numbers, and acknowledge reporters separately from implementers.
 Include screenshots or short videos of the main features, especially Omarchy
 theme integration when relevant. Capture only synthetic offline demo content,
 never real chats. Upload the media as assets of the GitHub release and link
@@ -762,13 +762,27 @@ those URLs from the notes; never commit screenshots or recordings to the
 repository. Verify every media link and do not leave generated notes
 in place. Describe known limitations honestly.
 
-Do not cut a release for every fix. Work accumulates on `main` until
-there is something substantial to announce: a feature, or a batch of
-fixes worth a changelog entry. Five patch releases in a day is what this
-rule exists to prevent. The exception is a regression in something just
-released, which goes out as soon as it is fixed.
+Every push to `main` publishes a patch release automatically through
+`.github/workflows/release-publish.yml` and `.github/scripts/prepare-release.sh`.
+The workflow increments the latest stable patch version unless `Cargo.toml`
+already names a newer version, updates the Windows versioned files, writes a
+brief changelog from the push's commit subjects, commits the result as
+`Release vX.Y.Z`, tags it, builds the Windows installers, signs the checksums,
+and publishes the release. When several pushes arrive before a serialized run
+starts, that run releases the newest `main` and the runs already covered by the
+tag skip. A notes file already committed for the chosen tag is preserved.
+Its generated notes are intentionally brief; edit the published release by
+hand when a feature deserves the fuller style above.
+Do not cut manual patch releases for ordinary `main` pushes. To choose a minor
+or major version, bump `Cargo.toml` in the change itself before pushing. Manual
+tag pushes remain supported for prereleases and exceptional curated releases.
+If a run fails after pushing its tag, first use GitHub's "Re-run failed jobs".
+When that is impossible, run `release-publish.yml` manually with the existing
+tag as its `release_tag` input; do not burn a new version unless the tagged
+source itself cannot build.
 
-A release is not finished when the tag is pushed. Do these in order:
+For a manual prerelease or exceptional curated release, the release is not
+finished when the tag is pushed. Do these in order:
 
 1. From a clean, up-to-date `main`, bump `version` in `Cargo.toml`, add the
    release to the `<releases>` list in the Flatpak metainfo, and update

@@ -34,3 +34,6 @@ jobs:
       - name: Policy check regressions
         if: ${{ !cancelled() }}
         run: python3 .github/scripts/test-policy-checks.py
+      - name: Release preparation regressions
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/test-prepare-release.sh
