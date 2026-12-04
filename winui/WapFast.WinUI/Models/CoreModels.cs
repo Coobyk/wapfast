@@ -87,6 +87,7 @@ public sealed class SettingsDto
     public bool NotificationPreview { get; set; } = true;
     public string NotificationSound { get; set; } = "default";
     public string? DownloadDir { get; set; }
+    public bool AutoDownload { get; set; } = true;
     public string Proxy { get; set; } = string.Empty;
     public bool Autostart { get; set; }
     public bool StartHidden { get; set; }
@@ -248,6 +249,7 @@ public sealed class MessageDto
     public string? MotionPath { get; set; }
     public string? MediaPath { get; set; }
     public string? ThumbnailPath { get; set; }
+    public string? ThumbnailBase64 { get; set; }
     public string? Mime { get; set; }
     public string? FileName { get; set; }
     public ulong? FileSize { get; set; }

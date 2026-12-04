@@ -393,6 +393,28 @@ public sealed class AppState : ObservableObject
                 RecomputeMessageHeaders();
                 break;
             }
+            case "media_progress":
+            {
+                if (ev.AccountId is not null && ev.AccountId != _activeAccountId) break;
+                var chatId = ev.Payload.TryGetProperty("chat_id", out var cp) ? cp.GetString() : null;
+                var msgId = ev.Payload.TryGetProperty("message_id", out var mp) ? mp.GetString() : null;
+                var percent = ev.Payload.TryGetProperty("percent", out var pp) ? pp.GetByte() : (byte)0;
+                var item = OpenMessages.FirstOrDefault(m => m.Chat == chatId && m.Id == msgId);
+                item?.UpdateDownload(null, null, true, percent);
+                break;
+            }
+            case "media":
+            {
+                if (ev.AccountId is not null && ev.AccountId != _activeAccountId) break;
+                if (ev.Payload.TryGetProperty("card_index", out var ci) && ci.ValueKind != JsonValueKind.Null) break;
+                var chatId = ev.Payload.TryGetProperty("chat_id", out var cp) ? cp.GetString() : null;
+                var msgId = ev.Payload.TryGetProperty("message_id", out var mp) ? mp.GetString() : null;
+                var path = ev.Payload.TryGetProperty("path", out var pp) && pp.ValueKind == JsonValueKind.String ? pp.GetString() : null;
+                var error = ev.Payload.TryGetProperty("error", out var ep) && ep.ValueKind == JsonValueKind.String ? ep.GetString() : null;
+                var item = OpenMessages.FirstOrDefault(m => m.Chat == chatId && m.Id == msgId);
+                item?.UpdateDownload(path, error, false, null);
+                break;
+            }
             case "message_deleted":
             {
                 var chatId = ev.Payload.TryGetProperty("chat_id", out var cp) ? cp.GetString() : null;
@@ -880,7 +902,14 @@ public sealed class AppState : ObservableObject
         => Core.Dispatch("pin_message", new { chat_id = chatId, message_id = messageId, pinned }, _activeAccountId);
 
     public void DownloadMedia(string chatId, string messageId, int? cardIndex = null)
-        => Core.Dispatch("download_media", new { chat_id = chatId, message_id = messageId, card_index = cardIndex }, _activeAccountId);
+    {
+        if (cardIndex is null)
+        {
+            var item = OpenMessages.FirstOrDefault(m => m.Chat == chatId && m.Id == messageId);
+            item?.UpdateDownload(null, null, true, 0);
+        }
+        Core.Dispatch("download_media", new { chat_id = chatId, message_id = messageId, card_index = cardIndex }, _activeAccountId);
+    }
 
     public void DownloadMotion(string chatId, string messageId)
         => Core.Dispatch("download_motion", new { chat_id = chatId, message_id = messageId }, _activeAccountId);

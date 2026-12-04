@@ -176,6 +176,15 @@ public sealed class MessageItemVm : ObservableObject
         OnPropertyChanged(string.Empty);
     }
 
+    public void UpdateDownload(string? mediaPath, string? error, bool downloading, byte? percent)
+    {
+        if (!string.IsNullOrWhiteSpace(mediaPath)) Data.MediaPath = mediaPath;
+        Data.MediaError = error;
+        Data.Downloading = downloading;
+        Data.DownloadPercent = percent;
+        OnPropertyChanged(string.Empty);
+    }
+
     public static string FormatDateHeader(long unixSeconds)
     {
         if (unixSeconds <= 0) return "";

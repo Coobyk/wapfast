@@ -27,6 +27,7 @@ public sealed partial class MessageBubbleControl : UserControl
     private AppState? _state;
     private Window? _window;
     private bool _updatingSelection;
+    private string? _autoDownloadMessageId;
 
     public MessageBubbleControl()
     {
@@ -97,6 +98,7 @@ public sealed partial class MessageBubbleControl : UserControl
             _state.PropertyChanged -= OnStatePropertyChanged;
         }
 
+        if (!ReferenceEquals(_msg, msg)) _autoDownloadMessageId = null;
         _msg = msg;
         _state = state;
         _window = window;
@@ -203,6 +205,19 @@ public sealed partial class MessageBubbleControl : UserControl
         TimeText.Text = msg.TimeText;
         RenderDelivery(data);
         BuildReactions(msg, data);
+        MaybeAutoDownload(data);
+    }
+
+    private void MaybeAutoDownload(MessageDto data)
+    {
+        if (_state is null || !_state.Settings.AutoDownload && data.Kind != "sticker") return;
+        if (data.Kind is not ("image" or "video" or "video_note" or "audio" or "voice" or "document" or "sticker")) return;
+        if (data.ViewOnce || data.Downloading || data.MediaError is not null || HasFile(data.MediaPath)) return;
+        const ulong automaticDownloadLimit = 64UL * 1024 * 1024;
+        if (data.FileSize > automaticDownloadLimit) return;
+        if (_autoDownloadMessageId == data.Id) return;
+        _autoDownloadMessageId = data.Id;
+        _state.DownloadMedia(data.Chat, data.Id);
     }
 
     private void RenderDelivery(MessageDto data)
@@ -412,7 +427,7 @@ public sealed partial class MessageBubbleControl : UserControl
         var mediaPath = data.MediaPath;
         var hasMedia = HasFile(mediaPath);
         var thumbPath = !string.IsNullOrWhiteSpace(data.ThumbnailPath) ? data.ThumbnailPath : data.Kind == "image" ? mediaPath : null;
-        var bitmap = MediaHelper.LoadBitmap(thumbPath, 900);
+        var bitmap = MediaHelper.LoadBitmap(thumbPath, 900) ?? MediaHelper.LoadBitmapBase64(data.ThumbnailBase64);
 
         if (data.ViewOnce && !hasMedia)
         {

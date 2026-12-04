@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -195,6 +196,7 @@ pub struct SettingsDto {
     pub notification_sound: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download_dir: Option<String>,
+    pub auto_download: bool,
     pub proxy: String,
     pub autostart: bool,
     pub start_hidden: bool,
@@ -225,6 +227,7 @@ impl Default for SettingsDto {
             notification_preview: true,
             notification_sound: "default".into(),
             download_dir: None,
+            auto_download: true,
             proxy: String::new(),
             autostart: false,
             start_hidden: false,
@@ -464,6 +467,8 @@ pub struct MessageDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_base64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mime: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
@@ -541,6 +546,7 @@ impl Default for MessageDto {
             motion_path: None,
             media_path: None,
             thumbnail_path: None,
+            thumbnail_base64: None,
             mime: None,
             file_name: None,
             file_size: None,
@@ -1742,6 +1748,9 @@ fn message_dto(message: &crate::model::Message) -> MessageDto {
             dto.text = format!("{} call", if *video { "Video" } else { "Voice" });
         }
     }
+    if let Some(thumbnail) = &message.thumbnail {
+        dto.thumbnail_base64 = Some(base64::engine::general_purpose::STANDARD.encode(thumbnail));
+    }
     dto
 }
 impl Runtime {
@@ -2787,6 +2796,31 @@ impl Runtime {
                     }
                 }
             }
+            Event::Media {
+                card,
+                chat,
+                message,
+                result,
+            } => {
+                let (path, error) = match result {
+                    Ok(path) => (Some(path_string(&path)), None),
+                    Err(error) => (None, Some(error)),
+                };
+                emit(
+                    self,
+                    "media",
+                    serde_json::json!({"chat_id":chat,"message_id":message,"card_index":card,"path":path,"error":error}),
+                );
+            }
+            Event::DownloadProgress {
+                chat,
+                message,
+                percent,
+            } => emit(
+                self,
+                "media_progress",
+                serde_json::json!({"chat_id":chat,"message_id":message,"percent":percent}),
+            ),
             Event::MessageDeleted { chat, id } => emit(
                 self,
                 "message_deleted",
@@ -2980,6 +3014,84 @@ mod tests {
         assert_eq!(draft.question, "Lunch?");
         assert_eq!(draft.options, vec!["Yes".to_owned(), "No".to_owned()]);
         assert!(draft.multiple);
+    }
+
+    #[test]
+    fn media_results_reach_the_interface() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut runtime = runtime_for_test(directory.path());
+        let (backend, _commands, events) = Backend::capture_commands();
+        runtime.backends.insert("1".into(), backend);
+        events
+            .send(Event::Media {
+                card: None,
+                chat: "12345@s.whatsapp.net".into(),
+                message: "image-1".into(),
+                result: Ok(std::path::PathBuf::from("downloaded-image.jpg")),
+            })
+            .unwrap();
+        events
+            .send(Event::DownloadProgress {
+                chat: "12345@s.whatsapp.net".into(),
+                message: "image-2".into(),
+                percent: 42,
+            })
+            .unwrap();
+
+        let emitted = runtime.poll_events();
+
+        assert!(emitted.iter().any(|event| {
+            event.kind == "media"
+                && event.account_id.as_deref() == Some("1")
+                && event.payload
+                    == json!({
+                        "chat_id": "12345@s.whatsapp.net",
+                        "message_id": "image-1",
+                        "card_index": null,
+                        "path": "downloaded-image.jpg",
+                        "error": null
+                    })
+        }));
+        assert!(emitted.iter().any(|event| {
+            event.kind == "media_progress"
+                && event.account_id.as_deref() == Some("1")
+                && event.payload
+                    == json!({
+                        "chat_id": "12345@s.whatsapp.net",
+                        "message_id": "image-2",
+                        "percent": 42
+                    })
+        }));
+    }
+
+    #[test]
+    fn thumbnails_reach_the_interface_as_base64() {
+        let message = crate::model::Message {
+            id: "image-1".into(),
+            chat: "12345@s.whatsapp.net".into(),
+            sender: "12345@s.whatsapp.net".into(),
+            sender_name: None,
+            from_me: false,
+            timestamp: 1,
+            history_order: None,
+            content: crate::model::Content::Text {
+                text: String::new(),
+                preview: None,
+            },
+            status: crate::model::Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: Some(vec![1, 2, 3]),
+        };
+
+        let dto = super::message_dto(&message);
+
+        assert_eq!(dto.thumbnail_base64.as_deref(), Some("AQID"));
     }
 
     #[test]

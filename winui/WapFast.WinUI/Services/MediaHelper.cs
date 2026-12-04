@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using WinRT.Interop;
 
 namespace WapFast.WinUI.Services;
@@ -24,6 +25,41 @@ public static class MediaHelper
         {
             return null;
         }
+    }
+
+    public static BitmapImage? LoadBitmapBase64(string? encoded)
+    {
+        if (string.IsNullOrWhiteSpace(encoded)) return null;
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(encoded);
+        }
+        catch
+        {
+            return null;
+        }
+        if (bytes.Length == 0) return null;
+        var bmp = new BitmapImage();
+        _ = SetBitmapBytesAsync(bmp, bytes);
+        return bmp;
+    }
+
+    private static async Task SetBitmapBytesAsync(BitmapImage bmp, byte[] bytes)
+    {
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream))
+            {
+                writer.WriteBytes(bytes);
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+            stream.Seek(0);
+            await bmp.SetSourceAsync(stream);
+        }
+        catch { }
     }
 
     public static void OpenExternal(string target)
