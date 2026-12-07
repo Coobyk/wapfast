@@ -59,18 +59,11 @@ public sealed partial class ConversationView : UserControl
         ScrollToBottomButton.Click += (_, _) => ScrollToBottom(false);
         MessagesList.Loaded += (_, _) =>
         {
-            _messagesScroller = FindDescendant<ScrollViewer>(MessagesList);
-            if (_messagesScroller is not null)
-            {
-                _messagesScroller.ViewChanged += (_, _) =>
-                {
-                    UpdateScrollButton();
-                    QueueOlderLoadCheck();
-                };
-                _messagesScroller.SizeChanged += (_, _) => QueueOlderLoadCheck();
-            }
+            EnsureMessagesScroller();
             if (_initialScrollPending) ScrollToBottom(true);
+            else QueueOlderLoadCheck();
         };
+        MessagesList.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnMessagesPointerWheelChanged), true);
         RootGrid.DragOver += OnDragOver;
         RootGrid.Drop += OnDrop;
         SizeChanged += (_, _) => UpdateBackVisibility();
@@ -84,6 +77,7 @@ public sealed partial class ConversationView : UserControl
         {
             _state.PropertyChanged -= OnStatePropertyChanged;
             _state.OpenChatChanged -= OnOpenChatChanged;
+            _state.AccountConnected -= OnAccountConnected;
             _state.ScrollToMessageRequested -= OnScrollToMessageRequested;
             _state.OpenMessages.CollectionChanged -= OnMessagesChanged;
             _state.OpenChatPins.CollectionChanged -= OnPinsChanged;
@@ -103,6 +97,8 @@ public sealed partial class ConversationView : UserControl
         state.PropertyChanged += OnStatePropertyChanged;
         state.OpenChatChanged -= OnOpenChatChanged;
         state.OpenChatChanged += OnOpenChatChanged;
+        state.AccountConnected -= OnAccountConnected;
+        state.AccountConnected += OnAccountConnected;
         state.ScrollToMessageRequested -= OnScrollToMessageRequested;
         state.ScrollToMessageRequested += OnScrollToMessageRequested;
         state.OpenMessages.CollectionChanged -= OnMessagesChanged;
@@ -137,6 +133,41 @@ public sealed partial class ConversationView : UserControl
         Refresh();
     }
 
+    private void OnAccountConnected() => QueueOlderLoadCheck();
+
+    private void EnsureMessagesScroller()
+    {
+        var scroller = FindDescendant<ScrollViewer>(MessagesList);
+        if (scroller is null || ReferenceEquals(scroller, _messagesScroller)) return;
+        if (_messagesScroller is not null)
+        {
+            _messagesScroller.ViewChanged -= OnMessagesViewChanged;
+            _messagesScroller.SizeChanged -= OnMessagesScrollerSizeChanged;
+        }
+        _messagesScroller = scroller;
+        _messagesScroller.ViewChanged += OnMessagesViewChanged;
+        _messagesScroller.SizeChanged += OnMessagesScrollerSizeChanged;
+    }
+
+    private void OnMessagesViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        UpdateScrollButton();
+        QueueOlderLoadCheck();
+    }
+
+    private void OnMessagesScrollerSizeChanged(object sender, SizeChangedEventArgs e) => QueueOlderLoadCheck();
+
+    private void OnMessagesPointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        EnsureMessagesScroller();
+        if (_messagesScroller is null || _state?.OpenChat is null) return;
+        var delta = e.GetCurrentPoint(MessagesList).Properties.MouseWheelDelta;
+        if (delta > 0 && _messagesScroller.VerticalOffset <= 200)
+        {
+            LoadOlderWhenNearTop(explicitRequest: true);
+        }
+    }
+
     private void OnPinsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshPins();
 
     private void OnMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -153,7 +184,7 @@ public sealed partial class ConversationView : UserControl
             e.NewItems is not null &&
             _state is not null &&
             e.NewStartingIndex == _state.OpenMessages.Count - e.NewItems.Count;
-        if (_initialScrollPending || appended)
+        if ((_initialScrollPending && _state is { OpenMessages.Count: > 0 }) || appended)
         {
             DispatcherQueue.TryEnqueue(() => ScrollToBottom(true));
         }
@@ -287,13 +318,15 @@ public sealed partial class ConversationView : UserControl
         _olderLoadTimer.Start();
     }
 
-    private void LoadOlderWhenNearTop()
+    private void LoadOlderWhenNearTop(bool? explicitRequest = null)
     {
-        if (_state?.OpenChat is null || _messagesScroller is null) return;
-        if (!_state.HasMoreOlder || _state.LoadingOlder || _state.OpenMessages.Count == 0) return;
-        if (_messagesScroller.VerticalOffset <= 200)
+        EnsureMessagesScroller();
+        if (_state?.OpenChat is null || _messagesScroller is null || _initialScrollPending) return;
+        if (!_state.HasMoreOlder || _state.LoadingOlder) return;
+        var fits = _messagesScroller.ScrollableHeight <= 1;
+        if (fits || _messagesScroller.VerticalOffset <= 200)
         {
-            _state.LoadOlderMessages();
+            _state.LoadOlderMessages(explicitRequest ?? !fits);
         }
     }
 
@@ -319,16 +352,22 @@ public sealed partial class ConversationView : UserControl
 
     private void ScrollToBottom(bool instant)
     {
-        if (_messagesScroller is null)
-        {
-            _messagesScroller = FindDescendant<ScrollViewer>(MessagesList);
-        }
+        EnsureMessagesScroller();
         if (_messagesScroller is not null)
         {
+            MessagesList.UpdateLayout();
+            if (_state is { OpenMessages.Count: > 0 })
+            {
+                MessagesList.ScrollIntoView(_state.OpenMessages[^1]);
+            }
             _messagesScroller.ChangeView(null, _messagesScroller.ScrollableHeight, null, instant);
         }
-        _initialScrollPending = false;
+        if (_state is { OpenMessages.Count: > 0 })
+        {
+            _initialScrollPending = false;
+        }
         UpdateScrollButton();
+        QueueOlderLoadCheck();
     }
 
     private void UpdateScrollButton()

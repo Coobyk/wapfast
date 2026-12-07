@@ -71,6 +71,7 @@ public sealed class AppState : ObservableObject
     private bool _loadingOlder;
     private bool _hasMoreOlder = true;
     private bool _openChatPageLoaded;
+    private long _nextOlderLoadAllowedAt;
 
     // Live audio / call / update state
     private ActiveCallDto? _activeCall;
@@ -151,6 +152,7 @@ public sealed class AppState : ObservableObject
     /// process to exit. The shell subscribes and quits.</summary>
     public event Action? UpdateInstalling;
     public event Action<ChatItemVm?>? OpenChatChanged;
+    public event Action? AccountConnected;
     public event Action<ActiveCallDto?>? ActiveCallChanged;
     public event Action? VideoFrameUpdated;
     public event Action<string>? ScrollToMessageRequested;
@@ -218,6 +220,7 @@ public sealed class AppState : ObservableObject
         LoadingOlder = false;
         HasMoreOlder = true;
         _openChatPageLoaded = false;
+        _nextOlderLoadAllowedAt = 0;
 
         AllChats.Clear();
         FilteredChats.Clear();
@@ -244,8 +247,8 @@ public sealed class AppState : ObservableObject
     // -----------------------------------------------------------------------
 
     private static bool IsActiveAccountViewEvent(string type) => type is
-        "chats" or "messages" or "message_upsert" or "message_deleted" or
-        "pinned_messages" or "chat_participants" or "chat_media" or
+        "chats" or "messages" or "older_fetched" or "message_upsert" or "message_deleted" or
+        "media" or "media_progress" or "pinned_messages" or "chat_participants" or "chat_media" or
         "contacts" or "labels" or "starred" or "call_log" or
         "search_hits" or "in_chat_search_hits" or "audio_playback" or
         "voice_recording" or "storage_stats" or "privacy" or "blocklist" or
@@ -279,6 +282,7 @@ public sealed class AppState : ObservableObject
                 var dto = ev.Payload.Deserialize<AccountSummaryDto>(CoreJson.Options);
                 if (dto is null) break;
                 var existing = Accounts.FirstOrDefault(a => a.Id == dto.Id);
+                var wasConnected = existing?.LinkStatus == "connected";
                 if (existing is null)
                 {
                     Accounts.Add(AccountVm.FromDto(dto));
@@ -298,6 +302,11 @@ public sealed class AppState : ObservableObject
                     existing.UnreadChats = dto.UnreadChats;
                 }
                 NotifyAccountAggregates();
+                if (!wasConnected && dto.LinkStatus == "connected" && dto.Id == _activeAccountId)
+                {
+                    _nextOlderLoadAllowedAt = 0;
+                    AccountConnected?.Invoke();
+                }
                 break;
             }
             case "chats":
@@ -346,7 +355,8 @@ public sealed class AppState : ObservableObject
                     // Older pages can overlap rows already shown when a phone-history
                     // answer replays part of the archive. Keep the payload's order and
                     // update overlaps in place rather than dropping or duplicating them.
-                    var byId = OpenMessages.ToDictionary(m => m.Id);
+                    var byId = new Dictionary<string, MessageItemVm>(OpenMessages.Count);
+                    foreach (var existingItem in OpenMessages) byId[existingItem.Id] = existingItem;
                     int idx = 0;
                     foreach (var m in list)
                     {
@@ -356,7 +366,9 @@ public sealed class AppState : ObservableObject
                         }
                         else
                         {
-                            OpenMessages.Insert(Math.Min(idx, OpenMessages.Count), new MessageItemVm(m));
+                            var vm = new MessageItemVm(m);
+                            OpenMessages.Insert(Math.Min(idx, OpenMessages.Count), vm);
+                            byId[m.Id] = vm;
                         }
                         idx++;
                     }
@@ -382,6 +394,30 @@ public sealed class AppState : ObservableObject
                     }
                 }
                 RecomputeMessageHeaders();
+                break;
+            }
+            case "older_fetched":
+            {
+                if (ev.AccountId is not null && ev.AccountId != _activeAccountId) break;
+                var chatId = ev.Payload.TryGetProperty("chat_id", out var cp) ? cp.GetString() : null;
+                if (chatId != _openChat?.Id) break;
+                var silent = ev.Payload.TryGetProperty("silent", out var sp) && sp.GetBoolean();
+                var hasMore = !ev.Payload.TryGetProperty("has_more", out var hm) || hm.GetBoolean();
+                var cooldownMs = ev.Payload.TryGetProperty("cooldown_ms", out var cm) && cm.TryGetInt64(out var ms) ? ms : 0;
+                if (silent)
+                {
+                    if (hasMore)
+                    {
+                        _nextOlderLoadAllowedAt = 0;
+                        HasMoreOlder = true;
+                    }
+                }
+                else
+                {
+                    LoadingOlder = false;
+                    HasMoreOlder = hasMore;
+                    _nextOlderLoadAllowedAt = cooldownMs > 0 ? Environment.TickCount64 + cooldownMs : 0;
+                }
                 break;
             }
             case "message_upsert":
@@ -811,6 +847,7 @@ public sealed class AppState : ObservableObject
         LoadingOlder = false;
         HasMoreOlder = true;
         _openChatPageLoaded = false;
+        _nextOlderLoadAllowedAt = 0;
 
         Core.Dispatch("open_chat", new { chat_id = chatId }, _activeAccountId);
         if (ShowInfoPanel) LoadChatInfo(chatId);
@@ -827,16 +864,18 @@ public sealed class AppState : ObservableObject
         ShowChatSearch = false;
     }
 
-    public void LoadOlderMessages()
+    public void LoadOlderMessages(bool explicitRequest = true)
     {
+        if (_openChat is null || LoadingOlder || !HasMoreOlder || !_openChatPageLoaded) return;
+        if (Environment.TickCount64 < _nextOlderLoadAllowedAt) return;
         var oldest = OpenMessages.FirstOrDefault();
-        if (_openChat is null || oldest is null || LoadingOlder || !HasMoreOlder || !_openChatPageLoaded) return;
         LoadingOlder = true;
         Core.Dispatch("load_older", new
         {
             chat_id = _openChat.Id,
-            before_timestamp = oldest.Data.Timestamp,
-            before_id = oldest.Id,
+            before_timestamp = oldest?.Data.Timestamp,
+            before_id = oldest?.Id,
+            @explicit = explicitRequest,
         }, _activeAccountId);
     }
 

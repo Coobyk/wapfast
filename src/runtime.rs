@@ -938,6 +938,22 @@ impl FfiWake {
 /// covers both a missing file and the worker's empty known-no-picture marker.
 type AvatarVersion = Option<(u64, Option<SystemTime>)>;
 
+/// Minimum pause before asking the phone for older history again after an empty
+/// or timed-out answer; doubles on consecutive misses up to ten minutes.
+const PHONE_HISTORY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(2);
+const PHONE_HISTORY_MAX_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(600);
+
+#[derive(Clone, Debug, Default)]
+struct ChatHistoryState {
+    archive_complete: bool,
+    fetching_phone: bool,
+    phone_explicit: bool,
+    phone_exhausted: bool,
+    phone_answered: Option<std::time::Instant>,
+    phone_misses: u32,
+    phone_delivered: bool,
+}
+
 pub struct Runtime {
     pub settings: crate::settings::Settings,
     pub roster: crate::settings::AccountRoster,
@@ -967,6 +983,8 @@ pub struct Runtime {
     /// tell a refresh the interface must redraw from one it must not.
     avatar_versions:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, AvatarVersion>>,
+    chat_history:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, ChatHistoryState>>,
     pub queued: std::collections::VecDeque<FfiEventEnvelope>,
     pub wake: FfiWake,
     pub app_locked: bool,
@@ -1039,6 +1057,7 @@ impl Runtime {
             avatar_contact_queue: Default::default(),
             avatar_in_flight: Default::default(),
             avatar_versions: Default::default(),
+            chat_history: Default::default(),
             queued: Default::default(),
             wake,
             app_locked: false,
@@ -2149,6 +2168,91 @@ impl Runtime {
         }
     }
 
+    fn phone_history_cooldown(misses: u32) -> std::time::Duration {
+        let factor = 1u32.checked_shl(misses.min(7)).unwrap_or(128);
+        PHONE_HISTORY_COOLDOWN
+            .saturating_mul(factor)
+            .min(PHONE_HISTORY_MAX_COOLDOWN)
+    }
+
+    fn emit_older_fetched(
+        &mut self,
+        account_id: &str,
+        chat: &str,
+        has_more: bool,
+        silent: bool,
+        cooldown_ms: u64,
+    ) {
+        self.queued.push_back(FfiEventEnvelope::new(
+            "older_fetched",
+            Some(account_id),
+            serde_json::json!({
+                "chat_id": chat,
+                "has_more": has_more,
+                "silent": silent,
+                "cooldown_ms": cooldown_ms,
+            }),
+        ));
+    }
+
+    /// Requests older messages from the phone when the local archive has no
+    /// earlier rows. Returns whether a request is now in flight.
+    fn request_phone_older(&mut self, account_id: &str, chat: &str, explicit: bool) -> bool {
+        let connected = self
+            .summaries
+            .get(account_id)
+            .is_some_and(|summary| summary.link_status == "connected");
+        let state = self
+            .chat_history
+            .entry(account_id.to_owned())
+            .or_default()
+            .entry(chat.to_owned())
+            .or_default();
+        if state.phone_exhausted {
+            self.emit_older_fetched(account_id, chat, false, false, 0);
+            return false;
+        }
+        if state.fetching_phone {
+            if explicit && !state.phone_explicit {
+                state.phone_explicit = true;
+                if let Some(backend) = self.backends.get(account_id) {
+                    backend.send(crate::backend::Command::FetchOlder {
+                        chat: chat.to_owned(),
+                        explicit: true,
+                    });
+                }
+            }
+            return true;
+        }
+        if !connected {
+            self.emit_older_fetched(account_id, chat, true, false, 0);
+            return false;
+        }
+        let cooldown = Self::phone_history_cooldown(state.phone_misses);
+        if let Some(answered) = state.phone_answered {
+            let elapsed = answered.elapsed();
+            if elapsed < cooldown {
+                let remaining_ms = (cooldown - elapsed).as_millis() as u64;
+                self.emit_older_fetched(account_id, chat, true, false, remaining_ms);
+                return false;
+            }
+        }
+        state.fetching_phone = true;
+        state.phone_explicit = explicit;
+        state.phone_delivered = false;
+        if let Some(backend) = self.backends.get(account_id) {
+            backend.send(crate::backend::Command::FetchOlder {
+                chat: chat.to_owned(),
+                explicit,
+            });
+            true
+        } else {
+            state.fetching_phone = false;
+            self.emit_older_fetched(account_id, chat, false, false, 0);
+            false
+        }
+    }
+
     pub fn dispatch(
         &mut self,
         kind: &str,
@@ -2229,6 +2333,64 @@ impl Runtime {
             }
             return self.remove_account(id);
         }
+        if kind == "open_chat" {
+            let account_id = account.unwrap_or(&self.roster.active).to_owned();
+            if !self.backends.contains_key(&account_id) {
+                return serde_json::json!({"ok":false,"error":"account not found"});
+            }
+            self.chat_history
+                .entry(account_id.clone())
+                .or_default()
+                .entry(chat.clone())
+                .or_default()
+                .archive_complete = false;
+            if let Some(backend) = self.backends.get(&account_id) {
+                backend.send(Command::LoadChat {
+                    chat: chat.clone(),
+                    before: None,
+                });
+                backend.send(Command::LoadPins(chat));
+            }
+            return serde_json::json!({"ok":true});
+        }
+        if kind == "load_older" {
+            let account_id = account.unwrap_or(&self.roster.active).to_owned();
+            if !self.backends.contains_key(&account_id) {
+                return serde_json::json!({"ok":false,"error":"account not found"});
+            }
+            let before = match (
+                payload
+                    .get("before_timestamp")
+                    .and_then(serde_json::Value::as_i64),
+                payload
+                    .get("before_id")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|id| !id.is_empty()),
+            ) {
+                (Some(timestamp), Some(id)) => Some((timestamp, id.to_owned())),
+                _ => None,
+            };
+            let explicit = payload
+                .get("explicit")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            let archive_complete = self
+                .chat_history
+                .get(&account_id)
+                .and_then(|chats| chats.get(&chat))
+                .is_some_and(|state| state.archive_complete);
+            if !archive_complete && let Some(before) = before {
+                if let Some(backend) = self.backends.get(&account_id) {
+                    backend.send(Command::LoadChat {
+                        chat,
+                        before: Some(before),
+                    });
+                }
+            } else {
+                self.request_phone_older(&account_id, &chat, explicit);
+            }
+            return serde_json::json!({"ok":true});
+        }
         let Some((_, backend)) = self.backend_for(account) else {
             return serde_json::json!({"ok":false,"error":"account not found"});
         };
@@ -2238,39 +2400,6 @@ impl Runtime {
                 backend.send(Command::RecentStickers);
                 backend.send(Command::LoadCallLog);
                 return serde_json::json!({"ok":true});
-            }
-            "open_chat" => {
-                backend.send(Command::LoadChat { chat, before: None });
-                backend.send(Command::LoadPins(strv("chat_id")));
-            }
-            "load_older" => {
-                // Page the encrypted archive before asking the phone for history it
-                // has not sent. The interface names its oldest loaded row as the
-                // boundary; without one there is no archive page to ask for, so keep
-                // the phone-history behavior used for empty chats.
-                let before = match (
-                    payload
-                        .get("before_timestamp")
-                        .and_then(serde_json::Value::as_i64),
-                    payload
-                        .get("before_id")
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|id| !id.is_empty()),
-                ) {
-                    (Some(timestamp), Some(id)) => Some((timestamp, id.to_owned())),
-                    _ => None,
-                };
-                if let Some(before) = before {
-                    backend.send(Command::LoadChat {
-                        chat,
-                        before: Some(before),
-                    });
-                } else {
-                    backend.send(Command::FetchOlder {
-                        chat,
-                        explicit: true,
-                    });
-                }
             }
             "send_text" => backend.send(Command::SendText {
                 chat,
@@ -2487,6 +2616,7 @@ impl Runtime {
                     // link may be a different WhatsApp account, so its picture
                     // requests and canonical identity start over.
                     self.clear_avatar_state(account_id);
+                    self.chat_history.remove(account_id);
                     if let Some(summary) = self.summaries.get_mut(account_id) {
                         summary.avatar_path = None;
                     }
@@ -2678,11 +2808,89 @@ impl Runtime {
                 older,
                 complete,
             } => {
-                let dtos: Vec<_> = messages.iter().map(message_dto).collect();
+                let messages_empty = messages.is_empty();
+                let (has_more, chain_phone, bare_chat) = {
+                    let state = self
+                        .chat_history
+                        .entry(account_id.to_owned())
+                        .or_default()
+                        .entry(chat.clone())
+                        .or_default();
+                    if older && !messages_empty {
+                        state.phone_delivered = true;
+                    }
+                    state.archive_complete = complete || (older && messages_empty);
+                    let chain_phone = older && complete && messages_empty && !state.fetching_phone;
+                    let bare_chat = !older && complete && messages_empty;
+                    (
+                        !state.archive_complete || !state.phone_exhausted,
+                        chain_phone,
+                        bare_chat,
+                    )
+                };
+                if chain_phone {
+                    self.request_phone_older(account_id, &chat, true);
+                } else {
+                    let dtos: Vec<_> = messages.iter().map(message_dto).collect();
+                    emit(
+                        self,
+                        "messages",
+                        serde_json::json!({"chat_id":chat,"prepend":older,"has_more":has_more,"messages":dtos}),
+                    );
+                    if bare_chat {
+                        self.request_phone_older(account_id, &chat, false);
+                    }
+                }
+            }
+            Event::OlderFetched { chat, more, silent } => {
+                if silent {
+                    self.chat_history
+                        .entry(account_id.to_owned())
+                        .or_default()
+                        .entry(chat.clone())
+                        .or_default()
+                        .archive_complete = false;
+                    self.emit_older_fetched(account_id, &chat, true, true, 0);
+                } else {
+                    let (has_more, cooldown_ms) = {
+                        let state = self
+                            .chat_history
+                            .entry(account_id.to_owned())
+                            .or_default()
+                            .entry(chat.clone())
+                            .or_default();
+                        state.fetching_phone = false;
+                        state.phone_explicit = false;
+                        state.phone_exhausted = !more;
+                        state.phone_answered = Some(std::time::Instant::now());
+                        let delivered = state.phone_delivered;
+                        state.phone_delivered = false;
+                        if delivered {
+                            state.phone_misses = 0;
+                            state.archive_complete = false;
+                        } else {
+                            state.phone_misses = (state.phone_misses + 1).min(7);
+                            if !more {
+                                state.archive_complete = true;
+                            }
+                        }
+                        let has_more = !state.archive_complete || !state.phone_exhausted;
+                        let cooldown_ms = if delivered || !has_more {
+                            0
+                        } else {
+                            Self::phone_history_cooldown(state.phone_misses).as_millis() as u64
+                        };
+                        (has_more, cooldown_ms)
+                    };
+                    self.emit_older_fetched(account_id, &chat, has_more, false, cooldown_ms);
+                }
+            }
+            Event::HistoryUnavailable { chat, error } => {
+                self.emit_older_fetched(account_id, &chat, false, false, 0);
                 emit(
                     self,
-                    "messages",
-                    serde_json::json!({"chat_id":chat,"prepend":older,"has_more":!complete,"messages":dtos}),
+                    "toast",
+                    serde_json::json!({"message":error,"error":true}),
                 );
             }
             Event::MessageUpdated(message) => emit(
@@ -2827,6 +3035,9 @@ impl Runtime {
                 serde_json::json!({"chat_id":chat,"message_id":id}),
             ),
             Event::ChatRemoved { chat } => {
+                if let Some(history) = self.chat_history.get_mut(account_id) {
+                    history.remove(&chat);
+                }
                 let payload = {
                     if let Some(list) = self.chats.get_mut(account_id) {
                         list.retain(|c| c.id != chat);
@@ -2839,11 +3050,16 @@ impl Runtime {
                     emit(self, "chats", serde_json::json!(payload));
                 }
             }
-            Event::ChatCleared { chat, .. } => emit(
-                self,
-                "messages",
-                serde_json::json!({"chat_id":chat,"prepend":false,"has_more":false,"messages":[]}),
-            ),
+            Event::ChatCleared { chat, .. } => {
+                if let Some(history) = self.chat_history.get_mut(account_id) {
+                    history.remove(&chat);
+                }
+                emit(
+                    self,
+                    "messages",
+                    serde_json::json!({"chat_id":chat,"prepend":false,"has_more":false,"messages":[]}),
+                );
+            }
             Event::Pins { chat, items } => {
                 let pins: Vec<_> = items
                     .iter()
@@ -2972,6 +3188,7 @@ mod tests {
             avatar_contact_queue: Default::default(),
             avatar_in_flight: Default::default(),
             avatar_versions: Default::default(),
+            chat_history: Default::default(),
             queued: Default::default(),
             wake: FfiWake::noop(),
             app_locked: false,
@@ -3092,6 +3309,155 @@ mod tests {
         let dto = super::message_dto(&message);
 
         assert_eq!(dto.thumbnail_base64.as_deref(), Some("AQID"));
+    }
+
+    #[test]
+    fn load_older_pages_archive_then_asks_the_phone_until_exhausted() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut runtime = runtime_for_test(directory.path());
+        let (backend, mut commands, events) = Backend::capture_commands();
+        runtime.backends.insert("1".into(), backend);
+        runtime.summaries.insert(
+            "1".into(),
+            super::AccountSummaryDto {
+                id: "1".into(),
+                link_status: "connected".into(),
+                ..Default::default()
+            },
+        );
+        let chat = "12345@s.whatsapp.net";
+        let sample = |id: &str, ts: i64| crate::model::Message {
+            id: id.into(),
+            chat: chat.into(),
+            sender: chat.into(),
+            sender_name: None,
+            from_me: false,
+            timestamp: ts,
+            history_order: None,
+            content: crate::model::Content::Text {
+                text: id.into(),
+                preview: None,
+            },
+            status: crate::model::Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+
+        runtime.dispatch("open_chat", Some("1"), &json!({ "chat_id": chat }));
+        while commands.try_recv().is_ok() {}
+
+        // Even when the local archive fits on one page (`complete: true`), the
+        // phone may still hold older history, so `has_more` stays true.
+        events
+            .send(Event::Messages {
+                chat: chat.into(),
+                messages: vec![sample("m2", 20), sample("m3", 30)],
+                older: false,
+                complete: true,
+            })
+            .unwrap();
+        let emitted = runtime.poll_events();
+        assert!(emitted.iter().any(|event| {
+            event.kind == "messages"
+                && event.payload["chat_id"] == chat
+                && event.payload["has_more"] == true
+        }));
+
+        // Scrolling up now asks the phone rather than re-reading an exhausted archive.
+        runtime.dispatch(
+            "load_older",
+            Some("1"),
+            &json!({ "chat_id": chat, "before_timestamp": 20, "before_id": "m2", "explicit": true }),
+        );
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::FetchOlder {
+                chat: ref target,
+                explicit: true
+            }) if target == chat
+        ));
+
+        // The phone answers with an older message and says nothing older remains.
+        events
+            .send(Event::Messages {
+                chat: chat.into(),
+                messages: vec![sample("m1", 10)],
+                older: true,
+                complete: false,
+            })
+            .unwrap();
+        events
+            .send(Event::OlderFetched {
+                chat: chat.into(),
+                more: false,
+                silent: false,
+            })
+            .unwrap();
+        let emitted = runtime.poll_events();
+        assert!(emitted.iter().any(|event| {
+            event.kind == "messages"
+                && event.payload["prepend"] == true
+                && event.payload["messages"][0]["id"] == "m1"
+        }));
+
+        // After the archive has no earlier rows and the phone is exhausted,
+        // `older_fetched` reports `has_more: false`.
+        events
+            .send(Event::Messages {
+                chat: chat.into(),
+                messages: Vec::new(),
+                older: true,
+                complete: true,
+            })
+            .unwrap();
+        let emitted = runtime.poll_events();
+        assert!(emitted.iter().any(|event| {
+            event.kind == "older_fetched"
+                && event.payload["chat_id"] == chat
+                && event.payload["has_more"] == false
+        }));
+    }
+
+    #[test]
+    fn empty_archive_older_page_chains_into_phone_history_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut runtime = runtime_for_test(directory.path());
+        let (backend, mut commands, events) = Backend::capture_commands();
+        runtime.backends.insert("1".into(), backend);
+        runtime.summaries.insert(
+            "1".into(),
+            super::AccountSummaryDto {
+                id: "1".into(),
+                link_status: "connected".into(),
+                ..Default::default()
+            },
+        );
+        let chat = "12345@s.whatsapp.net";
+
+        events
+            .send(Event::Messages {
+                chat: chat.into(),
+                messages: Vec::new(),
+                older: true,
+                complete: true,
+            })
+            .unwrap();
+        let emitted = runtime.poll_events();
+
+        assert!(emitted.is_empty());
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::FetchOlder {
+                chat: ref target,
+                explicit: true
+            }) if target == chat
+        ));
     }
 
     #[test]
