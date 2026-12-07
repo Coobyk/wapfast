@@ -380,6 +380,8 @@ pub struct LinkPreviewDto {
     pub domain: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_base64: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -427,7 +429,8 @@ pub struct InteractiveOptionDto {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InteractiveCardDto {
-    pub card_index: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_index: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,
     pub body: String,
@@ -435,6 +438,8 @@ pub struct InteractiveCardDto {
     pub footer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_base64: Option<String>,
     pub has_image: bool,
     pub buttons: Vec<InteractiveButtonDto>,
 }
@@ -1592,6 +1597,59 @@ fn message_dto(message: &crate::model::Message) -> MessageDto {
             _ => None,
         };
     };
+    let encode_thumbnail = |bytes: Option<&Vec<u8>>| {
+        bytes
+            .filter(|data| !data.is_empty())
+            .map(|data| base64::engine::general_purpose::STANDARD.encode(data))
+    };
+    let interactive_buttons = |buttons: &[crate::model::InteractiveButton]| {
+        buttons
+            .iter()
+            .enumerate()
+            .map(|(index, button)| {
+                let (kind, copy_code, url, choices, enabled) = match &button.action {
+                    crate::model::InteractiveAction::Reply => {
+                        ("reply".into(), None, None, Vec::new(), true)
+                    }
+                    crate::model::InteractiveAction::Copy(code) => {
+                        ("copy".into(), Some(code.clone()), None, Vec::new(), true)
+                    }
+                    crate::model::InteractiveAction::Select(options) => (
+                        "list".into(),
+                        None,
+                        None,
+                        options
+                            .iter()
+                            .enumerate()
+                            .map(|(opt_index, option)| InteractiveOptionDto {
+                                index: opt_index as i32,
+                                section: option.section.clone(),
+                                title: option.title.clone(),
+                                description: non_empty(&option.description),
+                            })
+                            .collect(),
+                        !options.is_empty(),
+                    ),
+                    crate::model::InteractiveAction::Unavailable => {
+                        if let Some(url) = &button.url {
+                            ("url".into(), None, Some(url.clone()), Vec::new(), true)
+                        } else {
+                            ("unsupported".into(), None, None, Vec::new(), false)
+                        }
+                    }
+                };
+                InteractiveButtonDto {
+                    index: index as i32,
+                    label: button.label.clone(),
+                    kind,
+                    copy_code,
+                    url,
+                    enabled,
+                    choices,
+                }
+            })
+            .collect::<Vec<_>>()
+    };
     match &message.content {
         Content::Text { text, preview } => {
             dto.kind = "text".into();
@@ -1602,13 +1660,59 @@ fn message_dto(message: &crate::model::Message) -> MessageDto {
                 description: link.description.clone(),
                 domain: domain_of(&link.url),
                 thumbnail_path: None,
+                thumbnail_base64: encode_thumbnail(message.thumbnail.as_ref()),
             });
         }
         Content::Interactive { text, card } => {
             dto.kind = "interactive".into();
-            dto.text = text.clone();
-            dto.interactive_buttons = Some(Vec::new());
-            dto.interactive_cards = card.as_ref().map(|_| Vec::new());
+            if let Some(card) = card {
+                dto.text = if !card.body.is_empty() {
+                    card.body.clone()
+                } else {
+                    text.clone()
+                };
+                dto.interactive_buttons = Some(interactive_buttons(&card.buttons));
+                if !card.carousel.is_empty() {
+                    dto.interactive_cards = Some(
+                        card.carousel
+                            .iter()
+                            .enumerate()
+                            .map(|(index, item)| InteractiveCardDto {
+                                card_index: Some(index as i32),
+                                header: None,
+                                body: item.body.clone(),
+                                footer: None,
+                                image_path: item
+                                    .image
+                                    .as_ref()
+                                    .and_then(|media| media.path.as_ref().map(|p| path_string(p))),
+                                thumbnail_base64: encode_thumbnail(item.thumbnail.as_ref()),
+                                has_image: item.image.is_some(),
+                                buttons: interactive_buttons(&item.buttons),
+                            })
+                            .collect(),
+                    );
+                } else if card.image.is_some() {
+                    dto.interactive_cards = Some(vec![InteractiveCardDto {
+                        card_index: None,
+                        header: None,
+                        body: String::new(),
+                        footer: None,
+                        image_path: card
+                            .image
+                            .as_ref()
+                            .and_then(|media| media.path.as_ref().map(|p| path_string(p))),
+                        thumbnail_base64: encode_thumbnail(
+                            card.thumbnail.as_ref().or(message.thumbnail.as_ref()),
+                        ),
+                        has_image: true,
+                        buttons: Vec::new(),
+                    }]);
+                }
+            } else {
+                dto.text = text.clone();
+                dto.interactive_buttons = Some(Vec::new());
+            }
         }
         Content::Image {
             caption,
@@ -2432,7 +2536,10 @@ impl Runtime {
                 pinned: boolv("pinned"),
             }),
             "download_media" => backend.send(Command::Download {
-                manual: true,
+                manual: payload
+                    .get("manual")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(true),
                 card: payload
                     .get("card_index")
                     .and_then(serde_json::Value::as_u64)
@@ -3119,12 +3226,18 @@ impl Runtime {
             Event::LinkPreview { url, preview } => emit(
                 self,
                 "link_preview",
-                serde_json::json!(preview.map(|p| LinkPreviewDto {
-                    url: url.clone(),
-                    title: p.preview.title,
-                    description: p.preview.description,
-                    domain: domain_of(&url),
-                    thumbnail_path: None
+                serde_json::json!(preview.map(|p| {
+                    LinkPreviewDto {
+                        url: url.clone(),
+                        title: p.preview.title,
+                        description: p.preview.description,
+                        domain: domain_of(&url),
+                        thumbnail_path: None,
+                        thumbnail_base64: p
+                            .thumbnail
+                            .filter(|data| !data.is_empty())
+                            .map(|data| base64::engine::general_purpose::STANDARD.encode(data)),
+                    }
                 })),
             ),
             Event::Gifs { .. } => {}
@@ -3458,6 +3571,91 @@ mod tests {
                 explicit: true
             }) if target == chat
         ));
+    }
+
+    #[test]
+    fn download_media_respects_manual_flag_and_card_index() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut runtime = runtime_for_test(directory.path());
+        let (backend, mut commands, _events) = Backend::capture_commands();
+        runtime.backends.insert("1".into(), backend);
+
+        runtime.dispatch(
+            "download_media",
+            Some("1"),
+            &json!({
+                "chat_id": "12345@s.whatsapp.net",
+                "message_id": "img-1",
+                "manual": false,
+                "card_index": 2
+            }),
+        );
+
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::Download {
+                manual: false,
+                card: Some(2),
+                ref chat,
+                ref message,
+            }) if chat == "12345@s.whatsapp.net" && message == "img-1"
+        ));
+    }
+
+    #[test]
+    fn interactive_cards_and_link_previews_expose_images_and_thumbnails() {
+        let interactive = crate::model::Message {
+            id: "card-1".into(),
+            chat: "12345@s.whatsapp.net".into(),
+            sender: "12345@s.whatsapp.net".into(),
+            sender_name: None,
+            from_me: false,
+            timestamp: 1,
+            history_order: None,
+            content: crate::model::Content::Interactive {
+                text: "Catalog".into(),
+                card: Some(Box::new(crate::model::InteractiveCard {
+                    body: "Catalog".into(),
+                    buttons: Vec::new(),
+                    image: None,
+                    needs_phone: false,
+                    carousel: vec![crate::model::InteractiveCard {
+                        body: "Item 1".into(),
+                        buttons: Vec::new(),
+                        image: Some(crate::model::Media {
+                            mime: "image/jpeg".into(),
+                            size: 120,
+                            width: Some(100),
+                            height: Some(80),
+                            album: None,
+                            path: Some(std::path::PathBuf::from("item1.jpg")),
+                            state: crate::model::MediaState::Idle,
+                        }),
+                        needs_phone: false,
+                        carousel: Vec::new(),
+                        thumbnail: Some(vec![4, 5, 6]),
+                    }],
+                    thumbnail: None,
+                })),
+            },
+            status: crate::model::Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+
+        let dto = super::message_dto(&interactive);
+        let cards = dto.interactive_cards.expect("carousel cards");
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].card_index, Some(0));
+        assert!(cards[0].has_image);
+        assert_eq!(cards[0].image_path.as_deref(), Some("item1.jpg"));
+        assert_eq!(cards[0].thumbnail_base64.as_deref(), Some("BAUG"));
     }
 
     #[test]

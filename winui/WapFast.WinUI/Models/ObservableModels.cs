@@ -170,19 +170,66 @@ public sealed class MessageItemVm : ObservableObject
     public bool IsDoubleTick => Data.Delivery is "delivered" or "read" or "played";
     public bool IsReadTick => Data.Delivery is "read" or "played";
 
+    public byte? DownloadPercent => Data.DownloadPercent;
+
     public void Update(MessageDto dto)
     {
+        if (string.IsNullOrWhiteSpace(dto.MediaPath) && !string.IsNullOrWhiteSpace(Data.MediaPath) && File.Exists(Data.MediaPath))
+        {
+            dto.MediaPath = Data.MediaPath;
+        }
+        if (string.IsNullOrWhiteSpace(dto.ThumbnailBase64) && !string.IsNullOrWhiteSpace(Data.ThumbnailBase64))
+        {
+            dto.ThumbnailBase64 = Data.ThumbnailBase64;
+        }
+        if (string.IsNullOrWhiteSpace(dto.MediaPath) && !dto.Downloading && Data.Downloading && string.IsNullOrWhiteSpace(dto.MediaError))
+        {
+            dto.Downloading = true;
+            dto.DownloadPercent = Data.DownloadPercent;
+        }
         Data = dto;
         OnPropertyChanged(string.Empty);
     }
 
     public void UpdateDownload(string? mediaPath, string? error, bool downloading, byte? percent)
     {
+        if (Data.Downloading && downloading && string.IsNullOrWhiteSpace(mediaPath) && string.IsNullOrWhiteSpace(error))
+        {
+            if (Data.DownloadPercent == percent) return;
+            Data.DownloadPercent = percent;
+            OnPropertyChanged(nameof(DownloadPercent));
+            return;
+        }
         if (!string.IsNullOrWhiteSpace(mediaPath)) Data.MediaPath = mediaPath;
         Data.MediaError = error;
         Data.Downloading = downloading;
         Data.DownloadPercent = percent;
         OnPropertyChanged(string.Empty);
+    }
+
+    public void UpdateCardDownload(int? cardIndex, string? imagePath, string? error)
+    {
+        var cards = Data.InteractiveCards;
+        if (cards is null || cards.Count == 0)
+        {
+            UpdateDownload(imagePath, error, false, null);
+            return;
+        }
+        var card = cards.FirstOrDefault(c => c.CardIndex == cardIndex);
+        if (card is not null && !string.IsNullOrWhiteSpace(imagePath))
+        {
+            card.ImagePath = imagePath;
+        }
+        if (!string.IsNullOrWhiteSpace(error)) Data.MediaError = error;
+        OnPropertyChanged(string.Empty);
+    }
+
+    public bool ClearTransientOfflineError()
+    {
+        if (!string.Equals(Data.MediaError, "Not connected to WhatsApp", StringComparison.Ordinal)) return false;
+        Data.MediaError = null;
+        OnPropertyChanged(string.Empty);
+        return true;
     }
 
     public static string FormatDateHeader(long unixSeconds)

@@ -179,6 +179,7 @@ public sealed class LinkPreviewDto
     public string? Description { get; set; }
     public string? Domain { get; set; }
     public string? ThumbnailPath { get; set; }
+    public string? ThumbnailBase64 { get; set; }
 }
 
 public sealed class PollOptionDto
@@ -218,11 +219,12 @@ public sealed class InteractiveOptionDto
 
 public sealed class InteractiveCardDto
 {
-    public int CardIndex { get; set; }
+    public int? CardIndex { get; set; }
     public string? Header { get; set; }
     public string Body { get; set; } = string.Empty;
     public string? Footer { get; set; }
     public string? ImagePath { get; set; }
+    public string? ThumbnailBase64 { get; set; }
     public bool HasImage { get; set; }
     public List<InteractiveButtonDto> Buttons { get; set; } = new();
 }

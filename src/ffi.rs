@@ -4,9 +4,11 @@
 //! caller until exactly one `zf_free_string` call.
 
 use std::ffi::{CStr, CString, c_char};
+use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
+use base64::Engine as _;
 use serde_json::Value;
 
 use crate::runtime::{FfiWake, InitConfigDto, Runtime};
@@ -196,6 +198,56 @@ pub unsafe extern "C" fn zf_encode_qr(payload: *const c_char) -> *mut c_char {
     json_string(result.unwrap_or_else(|| serde_json::json!({"size":0,"modules":[]})))
 }
 
+fn transcode_image_png_bytes(path: &str, max_width: u32) -> Result<Vec<u8>, String> {
+    let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err("image file is empty or missing".into());
+    }
+    if metadata.len() > crate::model::ATTACHMENT_DOWNLOAD_LIMIT {
+        return Err("image file exceeds decode size limit".into());
+    }
+    let reader = image::ImageReader::open(path)
+        .map_err(|error| error.to_string())?
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    let mut decoded = reader.decode().map_err(|error| error.to_string())?;
+    if max_width > 0 && decoded.width() > max_width {
+        decoded = decoded.thumbnail(max_width, max_width);
+    }
+    let mut out = Cursor::new(Vec::new());
+    decoded
+        .write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(out.into_inner())
+}
+
+/// Decodes a local image file by sniffing its actual bytes (supporting JPEG,
+/// PNG, WebP, and GIF even when Windows WIC lacks a codec or the extension
+/// does not match) and returns standard PNG bytes encoded as base64 JSON.
+/// # Safety
+///
+/// path must be a valid NUL-terminated UTF-8 string; the returned string must be freed with zf_free_string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zf_transcode_image_png(
+    path: *const c_char,
+    max_width: u32,
+) -> *mut c_char {
+    let Some(path) = c_string(path) else {
+        return json_string(serde_json::json!({"ok":false,"error":"missing path"}));
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        transcode_image_png_bytes(&path, max_width)
+    }));
+    match result {
+        Ok(Ok(bytes)) => json_string(serde_json::json!({
+            "ok": true,
+            "png_base64": base64::engine::general_purpose::STANDARD.encode(bytes),
+        })),
+        Ok(Err(error)) => json_string(serde_json::json!({"ok":false,"error":error})),
+        Err(_) => json_string(serde_json::json!({"ok":false,"error":"panic"})),
+    }
+}
+
 /// # Safety
 ///
 /// ptr must be a string previously returned by this library and not yet freed, or null.
@@ -308,6 +360,39 @@ mod tests {
         let size = json["size"].as_u64().unwrap() as usize;
         assert!(size >= 21);
         assert_eq!(json["modules"].as_array().unwrap().len(), size * size);
+    }
+
+    #[test]
+    fn transcode_image_decodes_webp_even_with_mismatched_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("photo#1.jpg");
+        let img = image::RgbaImage::from_pixel(12, 8, image::Rgba([20, 140, 90, 255]));
+        img.save_with_format(&file, image::ImageFormat::WebP)
+            .unwrap();
+
+        let path = raw(file.to_str().unwrap());
+        let json = take(unsafe { zf_transcode_image_png(path.as_ptr(), 8) });
+        assert_eq!(json["ok"], true);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(json["png_base64"].as_str().unwrap())
+            .unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let decoded = image::load_from_memory(&bytes).unwrap();
+        assert_eq!(decoded.width(), 8);
+    }
+
+    #[test]
+    fn transcode_image_rejects_missing_or_invalid_files_cleanly() {
+        let missing = raw("nonexistent-image-file.webp");
+        let json = take(unsafe { zf_transcode_image_png(missing.as_ptr(), 0) });
+        assert_eq!(json["ok"], false);
+
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("corrupt.jpg");
+        std::fs::write(&bad, b"not an image").unwrap();
+        let bad_path = raw(bad.to_str().unwrap());
+        let json = take(unsafe { zf_transcode_image_png(bad_path.as_ptr(), 0) });
+        assert_eq!(json["ok"], false);
     }
 
     #[test]

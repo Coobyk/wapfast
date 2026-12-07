@@ -15,7 +15,7 @@ public sealed partial class ImagePreviewDialog : ContentDialog
         _mediaPath = mediaPath;
         InitializeComponent();
 
-        PreviewImage.Source = MediaHelper.LoadBitmap(mediaPath);
+        PreviewImage.Source = MediaHelper.LoadBitmap(mediaPath, onFailed: () => ErrorText.Visibility = Visibility.Visible);
         ErrorText.Visibility = PreviewImage.Source is null ? Visibility.Visible : Visibility.Collapsed;
 
         CaptionText.Text = caption ?? "";

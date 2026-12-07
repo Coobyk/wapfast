@@ -250,7 +250,7 @@ public sealed partial class ComposerControl : UserControl
         {
             LinkPreviewTitle.Text = preview.Title ?? preview.Url;
             LinkPreviewDomain.Text = preview.Domain ?? preview.Url;
-            LinkPreviewImage.Source = MediaHelper.LoadBitmap(preview.ThumbnailPath, 120);
+            LinkPreviewImage.Source = MediaHelper.LoadBitmap(preview.ThumbnailPath, 120) ?? MediaHelper.LoadBitmapBase64(preview.ThumbnailBase64);
             LinkPreviewImage.Visibility = LinkPreviewImage.Source is null ? Visibility.Collapsed : Visibility.Visible;
         }
 

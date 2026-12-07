@@ -28,6 +28,7 @@ public sealed partial class MessageBubbleControl : UserControl
     private Window? _window;
     private bool _updatingSelection;
     private string? _autoDownloadMessageId;
+    private ProgressBar? _mediaProgressBar;
 
     public MessageBubbleControl()
     {
@@ -57,12 +58,22 @@ public sealed partial class MessageBubbleControl : UserControl
             {
                 _state.PropertyChanged -= OnStatePropertyChanged;
                 _state.PropertyChanged += OnStatePropertyChanged;
+                _state.AccountConnected -= OnAccountConnected;
+                _state.AccountConnected += OnAccountConnected;
+            }
+            if (_msg is not null && _state is not null)
+            {
+                Render();
             }
         };
         Unloaded += (_, _) =>
         {
             if (_msg is not null) _msg.PropertyChanged -= OnMessagePropertyChanged;
-            if (_state is not null) _state.PropertyChanged -= OnStatePropertyChanged;
+            if (_state is not null)
+            {
+                _state.PropertyChanged -= OnStatePropertyChanged;
+                _state.AccountConnected -= OnAccountConnected;
+            }
         };
     }
 
@@ -96,6 +107,7 @@ public sealed partial class MessageBubbleControl : UserControl
         if (!ReferenceEquals(_state, state) && _state is not null)
         {
             _state.PropertyChanged -= OnStatePropertyChanged;
+            _state.AccountConnected -= OnAccountConnected;
         }
 
         if (!ReferenceEquals(_msg, msg)) _autoDownloadMessageId = null;
@@ -106,10 +118,26 @@ public sealed partial class MessageBubbleControl : UserControl
         _msg.PropertyChanged += OnMessagePropertyChanged;
         _state.PropertyChanged -= OnStatePropertyChanged;
         _state.PropertyChanged += OnStatePropertyChanged;
+        _state.AccountConnected -= OnAccountConnected;
+        _state.AccountConnected += OnAccountConnected;
         Render();
     }
 
-    private void OnMessagePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => Render();
+    private void OnAccountConnected()
+    {
+        _autoDownloadMessageId = null;
+        if (_msg is not null) MaybeAutoDownload(_msg.Data);
+    }
+
+    private void OnMessagePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MessageItemVm.DownloadPercent) && _mediaProgressBar is not null && _msg is not null)
+        {
+            _mediaProgressBar.Value = _msg.Data.DownloadPercent ?? 0;
+            return;
+        }
+        Render();
+    }
 
     private void OnStatePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -129,6 +157,7 @@ public sealed partial class MessageBubbleControl : UserControl
 
         ContentHost.Children.Clear();
         ReactionsHost.Children.Clear();
+        _mediaProgressBar = null;
 
         DateHeaderPill.Visibility = msg.ShowDateHeader ? Visibility.Visible : Visibility.Collapsed;
         DateHeaderText.Text = msg.DateHeaderText;
@@ -210,14 +239,18 @@ public sealed partial class MessageBubbleControl : UserControl
 
     private void MaybeAutoDownload(MessageDto data)
     {
-        if (_state is null || !_state.Settings.AutoDownload && data.Kind != "sticker") return;
+        if (_state is null || _state.ActiveAccount?.LinkStatus != "connected") return;
+        if (!_state.Settings.AutoDownload && data.Kind != "sticker") return;
         if (data.Kind is not ("image" or "video" or "video_note" or "audio" or "voice" or "document" or "sticker")) return;
         if (data.ViewOnce || data.Downloading || data.MediaError is not null || HasFile(data.MediaPath)) return;
         const ulong automaticDownloadLimit = 64UL * 1024 * 1024;
         if (data.FileSize > automaticDownloadLimit) return;
         if (_autoDownloadMessageId == data.Id) return;
         _autoDownloadMessageId = data.Id;
-        _state.DownloadMedia(data.Chat, data.Id);
+        var chatId = data.Chat;
+        var messageId = data.Id;
+        var state = _state;
+        DispatcherQueue.TryEnqueue(() => state.DownloadMedia(chatId, messageId, manual: false));
     }
 
     private void RenderDelivery(MessageDto data)
@@ -340,7 +373,7 @@ public sealed partial class MessageBubbleControl : UserControl
 
     private UIElement BuildLinkPreviewCard(LinkPreviewDto preview)
     {
-        var thumbnailBitmap = MediaHelper.LoadBitmap(preview.ThumbnailPath, 160);
+        var thumbnailBitmap = MediaHelper.LoadBitmap(preview.ThumbnailPath, 160) ?? MediaHelper.LoadBitmapBase64(preview.ThumbnailBase64);
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -427,56 +460,125 @@ public sealed partial class MessageBubbleControl : UserControl
         var mediaPath = data.MediaPath;
         var hasMedia = HasFile(mediaPath);
         var thumbPath = !string.IsNullOrWhiteSpace(data.ThumbnailPath) ? data.ThumbnailPath : data.Kind == "image" ? mediaPath : null;
-        var bitmap = MediaHelper.LoadBitmap(thumbPath, 900) ?? MediaHelper.LoadBitmapBase64(data.ThumbnailBase64);
+        var visualHost = new Grid();
+        var (boxWidth, boxHeight) = ComputeMediaBoxSize(data.Width, data.Height, data.Kind == "video_note");
+        if (boxWidth is > 0 && boxHeight is > 0)
+        {
+            visualHost.Width = boxWidth.Value;
+            visualHost.Height = boxHeight.Value;
+        }
+        else
+        {
+            visualHost.MinWidth = data.Kind == "video_note" ? 220 : 180;
+            visualHost.MinHeight = data.Kind == "video_note" ? 220 : 120;
+            visualHost.MaxWidth = data.Kind == "video_note" ? 230 : 360;
+            visualHost.MaxHeight = data.Kind == "video_note" ? 230 : 330;
+        }
+
+        UIElement MakeMediaPlaceholder(string? note = null)
+        {
+            var stack = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Spacing = 6,
+            };
+            stack.Children.Add(new FontIcon
+            {
+                Glyph = data.Kind == "image" ? "\uEB9F" : "\uE714",
+                FontSize = 42,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Foreground = ThemeBrush("ZapBubbleMetaBrush", Color.FromArgb(153, 255, 255, 255)),
+            });
+            if (!string.IsNullOrWhiteSpace(note))
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = note,
+                    FontSize = 11,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Foreground = ThemeBrush("ZapBubbleMetaBrush", Color.FromArgb(190, 255, 255, 255)),
+                });
+            }
+            return new Border
+            {
+                Width = boxWidth ?? (data.Kind == "video_note" ? 220 : 320),
+                Height = boxHeight ?? (data.Kind == "video_note" ? 220 : 180),
+                Background = ThemeBrush("ZapQuoteBgBrush", Color.FromArgb(31, 255, 255, 255)),
+                CornerRadius = new CornerRadius(8),
+                Child = stack,
+            };
+        }
+
+        void ShowVisual(Microsoft.UI.Xaml.Media.ImageSource source, Action? onImageFailed)
+        {
+            visualHost.Children.Clear();
+            if (data.Kind == "video_note")
+            {
+                visualHost.Children.Add(new Ellipse
+                {
+                    Width = 220,
+                    Height = 220,
+                    Fill = new ImageBrush { ImageSource = source, Stretch = Stretch.UniformToFill },
+                });
+            }
+            else
+            {
+                var image = new Image
+                {
+                    Source = source,
+                    Stretch = boxWidth is > 0 && boxHeight is > 0 ? Stretch.UniformToFill : Stretch.Uniform,
+                    MaxHeight = 330,
+                    MaxWidth = 360,
+                };
+                if (onImageFailed is not null) image.ImageFailed += (_, _) => onImageFailed();
+                visualHost.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    Background = ThemeBrush("ZapQuoteBgBrush", Color.FromArgb(31, 255, 255, 255)),
+                    Child = image,
+                });
+            }
+        }
 
         if (data.ViewOnce && !hasMedia)
         {
             mediaGrid.Children.Add(MakePill("🔒 View once photo", true));
         }
-        else if (bitmap is not null)
+        else
         {
-            if (data.Kind == "video_note")
+            void ShowFallbackThumbnailOrPlaceholder(string? failureNote)
             {
-                mediaGrid.Children.Add(new Ellipse
+                var fallback = MediaHelper.LoadBitmapBase64(data.ThumbnailBase64, onFailed: () =>
                 {
-                    Width = 220,
-                    Height = 220,
-                    Fill = new ImageBrush { ImageSource = bitmap, Stretch = Stretch.UniformToFill },
+                    visualHost.Children.Clear();
+                    visualHost.Children.Add(MakeMediaPlaceholder(failureNote));
                 });
+                if (fallback is not null)
+                {
+                    ShowVisual(fallback, () =>
+                    {
+                        visualHost.Children.Clear();
+                        visualHost.Children.Add(MakeMediaPlaceholder(failureNote));
+                    });
+                }
+                else
+                {
+                    visualHost.Children.Clear();
+                    visualHost.Children.Add(MakeMediaPlaceholder(failureNote));
+                }
+            }
+
+            var fileBitmap = MediaHelper.LoadBitmap(thumbPath, 900, onFailed: () => ShowFallbackThumbnailOrPlaceholder("Could not display image"));
+            if (fileBitmap is not null)
+            {
+                ShowVisual(fileBitmap, null);
             }
             else
             {
-                mediaGrid.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(9),
-                    Child = new Image
-                    {
-                        Source = bitmap,
-                        Stretch = Stretch.UniformToFill,
-                        MaxHeight = 330,
-                        MaxWidth = 430,
-                    },
-                });
+                ShowFallbackThumbnailOrPlaceholder(null);
             }
-        }
-        else
-        {
-            var placeholder = new Border
-            {
-                Width = data.Kind == "video_note" ? 220 : 320,
-                Height = data.Kind == "video_note" ? 220 : 180,
-                Background = ThemeBrush("ZapQuoteBgBrush", Color.FromArgb(31, 255, 255, 255)),
-                CornerRadius = new CornerRadius(8),
-                Child = new FontIcon
-                {
-                    Glyph = data.Kind == "image" ? "\uEB9F" : "\uE714",
-                    FontSize = 42,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = ThemeBrush("ZapBubbleMetaBrush", Color.FromArgb(153, 255, 255, 255)),
-                },
-            };
-            mediaGrid.Children.Add(placeholder);
+            mediaGrid.Children.Add(visualHost);
         }
 
         if ((data.Kind == "video" || data.Kind == "video_note") && data.DurationSecs is not null)
@@ -525,6 +627,7 @@ public sealed partial class MessageBubbleControl : UserControl
                     VerticalAlignment = VerticalAlignment.Bottom,
                     Height = 4,
                 };
+                _mediaProgressBar = progress;
                 mediaGrid.Children.Add(progress);
             }
             else
@@ -961,17 +1064,26 @@ public sealed partial class MessageBubbleControl : UserControl
         {
             panel.Children.Add(new TextBlock { Text = card.Header, FontWeight = FontWeights.SemiBold, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
         }
-        var image = new Image
+        var imageSource = MediaHelper.LoadBitmap(card.ImagePath, 440) ?? MediaHelper.LoadBitmapBase64(card.ThumbnailBase64);
+        if (imageSource is not null)
         {
-            Source = MediaHelper.LoadBitmap(card.ImagePath, 440),
-            Height = 118,
-            Stretch = Stretch.UniformToFill,
-        };
-        if (image.Source is not null)
-        {
+            var image = new Image
+            {
+                Source = imageSource,
+                Height = 118,
+                Stretch = Stretch.UniformToFill,
+            };
+            if (!string.IsNullOrWhiteSpace(card.ImagePath) && File.Exists(card.ImagePath))
+            {
+                image.Tapped += (_, e) =>
+                {
+                    _state?.RequestImagePreview(card.ImagePath, card.Body);
+                    e.Handled = true;
+                };
+            }
             panel.Children.Add(image);
         }
-        else if (card.HasImage && _state is not null)
+        if ((string.IsNullOrWhiteSpace(card.ImagePath) || !File.Exists(card.ImagePath)) && card.HasImage && _state is not null)
         {
             var download = new Button { Content = "Download image", HorizontalAlignment = HorizontalAlignment.Stretch };
             download.Click += (_, _) => _state.DownloadMedia(msg.Chat, msg.Id, card.CardIndex);
@@ -1224,6 +1336,31 @@ public sealed partial class MessageBubbleControl : UserControl
     {
         var ts = TimeSpan.FromSeconds(Math.Max(0, seconds));
         return ts.TotalHours >= 1 ? ts.ToString(@"h\:mm\:ss") : ts.ToString(@"m\:ss");
+    }
+
+    private static (double? Width, double? Height) ComputeMediaBoxSize(int? width, int? height, bool videoNote)
+    {
+        if (videoNote) return (220, 220);
+        if (width is not > 0 || height is not > 0) return (null, null);
+        const double maxWidth = 360;
+        const double maxHeight = 330;
+        const double minWidth = 140;
+        const double minHeight = 100;
+        double w = width.Value;
+        double h = height.Value;
+        var scale = Math.Min(maxWidth / w, maxHeight / h);
+        if (scale < 1.0)
+        {
+            w *= scale;
+            h *= scale;
+        }
+        else if (w < minWidth && h < minHeight)
+        {
+            var up = Math.Min(minWidth / w, minHeight / h);
+            w = Math.Min(maxWidth, w * up);
+            h = Math.Min(maxHeight, h * up);
+        }
+        return (Math.Max(minWidth, Math.Round(w)), Math.Max(minHeight, Math.Round(h)));
     }
 
     private static bool HasFile(string? path) => !string.IsNullOrWhiteSpace(path) && File.Exists(path);

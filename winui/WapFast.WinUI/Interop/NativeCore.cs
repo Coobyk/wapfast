@@ -54,6 +54,14 @@ public static class NativeCore
     public static extern nint zf_encode_qr(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string payload);
 
+    /// <summary>
+    /// Decodes a local image by content (JPEG, PNG, WebP, GIF) and returns PNG bytes as base64 JSON.
+    /// </summary>
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern nint zf_transcode_image_png(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        uint maxWidth);
+
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void zf_free_string(nint ptr);
 

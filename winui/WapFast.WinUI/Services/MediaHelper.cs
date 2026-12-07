@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
+using WapFast.WinUI.Interop;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
@@ -10,24 +12,28 @@ namespace WapFast.WinUI.Services;
 
 public static class MediaHelper
 {
-    public static BitmapImage? LoadBitmap(string? path, int decodeWidth = 0)
+    public static BitmapImage? LoadBitmap(string? path, int decodeWidth = 0, Action? onFailed = null)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        string fullPath;
         try
         {
-            var bmp = new BitmapImage();
-            if (decodeWidth > 0) bmp.DecodePixelWidth = decodeWidth;
-            bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-            bmp.UriSource = new Uri(Path.GetFullPath(path));
-            return bmp;
+            fullPath = Path.GetFullPath(path);
         }
         catch
         {
             return null;
         }
+        var bmp = new BitmapImage
+        {
+            CreateOptions = BitmapCreateOptions.IgnoreImageCache,
+        };
+        if (decodeWidth > 0) bmp.DecodePixelWidth = decodeWidth;
+        _ = LoadBitmapFromFileAsync(bmp, fullPath, decodeWidth, onFailed);
+        return bmp;
     }
 
-    public static BitmapImage? LoadBitmapBase64(string? encoded)
+    public static BitmapImage? LoadBitmapBase64(string? encoded, Action? onFailed = null)
     {
         if (string.IsNullOrWhiteSpace(encoded)) return null;
         byte[] bytes;
@@ -41,11 +47,51 @@ public static class MediaHelper
         }
         if (bytes.Length == 0) return null;
         var bmp = new BitmapImage();
-        _ = SetBitmapBytesAsync(bmp, bytes);
+        _ = SetBitmapBytesAsync(bmp, bytes, onFailed);
         return bmp;
     }
 
-    private static async Task SetBitmapBytesAsync(BitmapImage bmp, byte[] bytes)
+    private static async Task LoadBitmapFromFileAsync(BitmapImage bmp, string fullPath, int decodeWidth, Action? onFailed)
+    {
+        byte[] bytes;
+        try
+        {
+            bytes = await File.ReadAllBytesAsync(fullPath);
+        }
+        catch
+        {
+            onFailed?.Invoke();
+            return;
+        }
+        if (bytes.Length == 0)
+        {
+            onFailed?.Invoke();
+            return;
+        }
+        if (await TrySetSourceAsync(bmp, bytes))
+        {
+            return;
+        }
+
+        // Fall back to the native core decoder when Windows WIC lacks a codec
+        // (such as WebP) or rejects a mismatched file extension/color profile.
+        var fallbackPng = await Task.Run(() => TryTranscodePngFallback(fullPath, decodeWidth));
+        if (fallbackPng is { Length: > 0 } && await TrySetSourceAsync(bmp, fallbackPng))
+        {
+            return;
+        }
+        onFailed?.Invoke();
+    }
+
+    private static async Task SetBitmapBytesAsync(BitmapImage bmp, byte[] bytes, Action? onFailed)
+    {
+        if (!await TrySetSourceAsync(bmp, bytes))
+        {
+            onFailed?.Invoke();
+        }
+    }
+
+    private static async Task<bool> TrySetSourceAsync(BitmapImage bmp, byte[] bytes)
     {
         try
         {
@@ -58,8 +104,30 @@ public static class MediaHelper
             }
             stream.Seek(0);
             await bmp.SetSourceAsync(stream);
+            return true;
         }
-        catch { }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static byte[]? TryTranscodePngFallback(string fullPath, int decodeWidth)
+    {
+        try
+        {
+            var json = NativeCore.ConsumeUtf8(NativeCore.zf_transcode_image_png(fullPath, decodeWidth > 0 ? (uint)decodeWidth : 0u));
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("ok", out var ok) || !ok.GetBoolean()) return null;
+            if (!doc.RootElement.TryGetProperty("png_base64", out var b64)) return null;
+            var encoded = b64.GetString();
+            return string.IsNullOrWhiteSpace(encoded) ? null : Convert.FromBase64String(encoded);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public static void OpenExternal(string target)

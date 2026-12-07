@@ -259,7 +259,7 @@ public sealed partial class InfoPanelView : UserControl
         return new InfoMediaTile
         {
             Message = message,
-            Thumbnail = MediaHelper.LoadBitmap(thumbnailPath, 184),
+            Thumbnail = MediaHelper.LoadBitmap(thumbnailPath, 184) ?? MediaHelper.LoadBitmapBase64(message.ThumbnailBase64),
             KindGlyph = glyph,
         };
     }

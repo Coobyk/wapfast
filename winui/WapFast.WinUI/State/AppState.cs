@@ -305,6 +305,10 @@ public sealed class AppState : ObservableObject
                 if (!wasConnected && dto.LinkStatus == "connected" && dto.Id == _activeAccountId)
                 {
                     _nextOlderLoadAllowedAt = 0;
+                    foreach (var message in OpenMessages)
+                    {
+                        message.ClearTransientOfflineError();
+                    }
                     AccountConnected?.Invoke();
                 }
                 break;
@@ -442,13 +446,23 @@ public sealed class AppState : ObservableObject
             case "media":
             {
                 if (ev.AccountId is not null && ev.AccountId != _activeAccountId) break;
-                if (ev.Payload.TryGetProperty("card_index", out var ci) && ci.ValueKind != JsonValueKind.Null) break;
+                int? cardIndex = ev.Payload.TryGetProperty("card_index", out var ci) && ci.ValueKind == JsonValueKind.Number
+                    ? ci.GetInt32()
+                    : null;
                 var chatId = ev.Payload.TryGetProperty("chat_id", out var cp) ? cp.GetString() : null;
                 var msgId = ev.Payload.TryGetProperty("message_id", out var mp) ? mp.GetString() : null;
                 var path = ev.Payload.TryGetProperty("path", out var pp) && pp.ValueKind == JsonValueKind.String ? pp.GetString() : null;
                 var error = ev.Payload.TryGetProperty("error", out var ep) && ep.ValueKind == JsonValueKind.String ? ep.GetString() : null;
                 var item = OpenMessages.FirstOrDefault(m => m.Chat == chatId && m.Id == msgId);
-                item?.UpdateDownload(path, error, false, null);
+                if (item is null) break;
+                if (cardIndex is not null || item.Kind == "interactive")
+                {
+                    item.UpdateCardDownload(cardIndex, path, error);
+                }
+                else
+                {
+                    item.UpdateDownload(path, error, false, null);
+                }
                 break;
             }
             case "message_deleted":
@@ -940,14 +954,14 @@ public sealed class AppState : ObservableObject
     public void TogglePinMessage(string chatId, string messageId, bool pinned)
         => Core.Dispatch("pin_message", new { chat_id = chatId, message_id = messageId, pinned }, _activeAccountId);
 
-    public void DownloadMedia(string chatId, string messageId, int? cardIndex = null)
+    public void DownloadMedia(string chatId, string messageId, int? cardIndex = null, bool manual = true)
     {
         if (cardIndex is null)
         {
             var item = OpenMessages.FirstOrDefault(m => m.Chat == chatId && m.Id == messageId);
             item?.UpdateDownload(null, null, true, 0);
         }
-        Core.Dispatch("download_media", new { chat_id = chatId, message_id = messageId, card_index = cardIndex }, _activeAccountId);
+        Core.Dispatch("download_media", new { chat_id = chatId, message_id = messageId, card_index = cardIndex, manual }, _activeAccountId);
     }
 
     public void DownloadMotion(string chatId, string messageId)
